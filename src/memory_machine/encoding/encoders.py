@@ -162,15 +162,24 @@ class RandomHashEncoder:
         rng: np.random.Generator | None = None,
         n_features: int = 128,
         n_buckets: int = 128,
+        mapping: ArrayLike | None = None,
     ) -> None:
         _validate_dimensions(n_features, 1)
         _validate_dimensions(n_buckets, 1)
-        generator = _make_rng(seed, rng)
         self.n_features = n_features
         self.n_buckets = n_buckets
-        self.mapping = _readonly_copy(
-            generator.integers(0, n_buckets, size=n_features, dtype=np.int64)
-        )
+        if mapping is None:
+            generator = _make_rng(seed, rng)
+            values = generator.integers(0, n_buckets, size=n_features, dtype=np.int64)
+        else:
+            if seed is not None or rng is not None:
+                raise ValueError("provide mapping or a random source, not both")
+            values = np.asarray(mapping)
+            if values.shape != (n_features,) or not np.issubdtype(values.dtype, np.integer):
+                raise ValueError("mapping must be an integer vector of shape (n_features,)")
+            if np.any(values < 0) or np.any(values >= n_buckets):
+                raise ValueError("mapping entries must be valid output bucket indices")
+        self.mapping = _readonly_copy(values)
 
     def transform(self, pattern: ArrayLike) -> BinaryPattern:
         value = _validate_input(pattern, self.n_features)
@@ -218,6 +227,6 @@ def build_mm01_encoders(
             n_features=n_features, n_active=n_active, k=k, weights=weights
         ),
         random_hash=RandomHashEncoder(
-            n_features=n_features, n_buckets=n_features, seed=seed
+            n_features=n_features, n_buckets=n_features, mapping=mapping
         ),
     )
