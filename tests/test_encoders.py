@@ -96,7 +96,7 @@ def test_mm01_factory_outputs_have_expected_shape_and_dtype():
         assert result.dtype == np.bool_
 
 
-@pytest.mark.parametrize("bad", [np.array([0, 1]), np.zeros((128,), dtype=np.int8)])
+@pytest.mark.parametrize("bad", [np.zeros((128,), dtype=np.int8), np.zeros((128,), dtype=np.int64)])
 def test_encoders_reject_non_boolean_inputs(bad):
     with pytest.raises(TypeError):
         IdentityEncoder().transform(bad)
