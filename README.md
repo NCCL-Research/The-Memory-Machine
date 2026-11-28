@@ -31,6 +31,8 @@ The model is an experimental computational framework, not a claim that a simplif
 
 The MM-01 runner is implemented, but its recommended design remains provisional pending researcher approval. No full MM-01 experiment has been run or reported.
 
+A manual GitHub Actions workflow is available under **Actions → Run MM-01 exploratory experiment → Run workflow**. Its default is a small 2-block × 20-pair smoke/pilot run. The proposed 30-block × 200-pair design can be selected as inputs only after the protocol has been reviewed and approved. Each run uploads pair-level CSVs, block summaries, collision diagnostics, and run metadata as a downloadable workflow artifact.
+
 ## Manuscript
 
 The preliminary methods/framework manuscript is in [`manuscript/manuscript.md`](manuscript/manuscript.md). It distinguishes implemented software from proposed experiments and contains explicit literature-review placeholders; it is not a submission-ready paper.
