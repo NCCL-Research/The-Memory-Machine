@@ -32,6 +32,15 @@ def _validate_input(pattern: ArrayLike, n_features: int) -> BinaryPattern:
     return value
 
 
+def _validate_batch(patterns: ArrayLike, n_features: int) -> BinaryPattern:
+    values = np.asarray(patterns)
+    if values.ndim != 2 or values.shape[1] != n_features:
+        raise ValueError(f"patterns must have shape (n_patterns, {n_features})")
+    if values.dtype != np.bool_:
+        raise TypeError("patterns must have boolean dtype")
+    return values
+
+
 def _readonly_copy(values: np.ndarray) -> np.ndarray:
     result = np.array(values, copy=True)
     result.setflags(write=False)
@@ -60,6 +69,9 @@ class IdentityEncoder:
 
     def transform(self, pattern: ArrayLike) -> BinaryPattern:
         return _validate_input(pattern, self.n_features).copy()
+
+    def transform_batch(self, patterns: ArrayLike) -> BinaryPattern:
+        return _validate_batch(patterns, self.n_features).copy()
 
 
 class GaussianThresholdEncoder:
@@ -102,6 +114,11 @@ class GaussianThresholdEncoder:
         centered = value.astype(np.float64) - (self.n_active / self.n_features)
         scores = self.weights @ centered
         return np.asarray(scores > 0.0, dtype=np.bool_)
+
+    def transform_batch(self, patterns: ArrayLike) -> BinaryPattern:
+        values = _validate_batch(patterns, self.n_features)
+        centered = values.astype(np.float64) - (self.n_active / self.n_features)
+        return np.asarray(centered @ self.weights.T > 0.0, dtype=np.bool_)
 
 
 class KWTAEncoder:
@@ -152,6 +169,16 @@ class KWTAEncoder:
         output[indices] = True
         return output
 
+    def transform_batch(self, patterns: ArrayLike) -> BinaryPattern:
+        values = _validate_batch(patterns, self.n_features)
+        centered = values.astype(np.float64) - (self.n_active / self.n_features)
+        scores = centered @ self.weights.T
+        order = np.argsort(-scores, axis=1, kind="stable")[:, : self.k]
+        output = np.zeros((len(values), self.n_features), dtype=np.bool_)
+        rows = np.arange(len(values))[:, None]
+        output[rows, order] = True
+        return output
+
 
 class RandomHashEncoder:
     """Map active input features to fixed random output buckets."""
@@ -186,6 +213,12 @@ class RandomHashEncoder:
         output = np.zeros(self.n_buckets, dtype=np.bool_)
         output[self.mapping[value]] = True
         return output
+
+    def transform_batch(self, patterns: ArrayLike) -> BinaryPattern:
+        values = _validate_batch(patterns, self.n_features)
+        bucket_matrix = np.zeros((self.n_features, self.n_buckets), dtype=np.int8)
+        bucket_matrix[np.arange(self.n_features), self.mapping] = 1
+        return np.asarray(values.astype(np.int8) @ bucket_matrix > 0, dtype=np.bool_)
 
 
 @dataclass(frozen=True, slots=True)
