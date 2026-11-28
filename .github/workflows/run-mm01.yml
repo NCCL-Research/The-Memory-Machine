@@ -1,0 +1,86 @@
+name: Run MM-01 exploratory experiment
+
+on:
+  workflow_dispatch:
+    inputs:
+      n_blocks:
+        description: Independent seed blocks (2 is a smoke/pilot run; 30 is the proposed design)
+        required: true
+        default: "2"
+        type: string
+      pairs_per_condition:
+        description: Input pairs per target-retention condition within each block
+        required: true
+        default: "20"
+        type: string
+      base_seed:
+        description: Non-negative reproducibility seed
+        required: true
+        default: "20261128"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  run-mm01:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install project
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install .
+
+      - name: Validate run inputs
+        env:
+          N_BLOCKS: ${{ inputs.n_blocks }}
+          PAIRS_PER_CONDITION: ${{ inputs.pairs_per_condition }}
+          BASE_SEED: ${{ inputs.base_seed }}
+        run: |
+          python - <<'PY'
+          import os
+          values = {
+              "n_blocks": int(os.environ["N_BLOCKS"]),
+              "pairs_per_condition": int(os.environ["PAIRS_PER_CONDITION"]),
+              "base_seed": int(os.environ["BASE_SEED"]),
+          }
+          if values["n_blocks"] < 1 or values["pairs_per_condition"] < 1:
+              raise SystemExit("n_blocks and pairs_per_condition must be positive")
+          if values["base_seed"] < 0:
+              raise SystemExit("base_seed must be non-negative")
+          print(values)
+          PY
+
+      - name: Execute MM-01
+        env:
+          N_BLOCKS: ${{ inputs.n_blocks }}
+          PAIRS_PER_CONDITION: ${{ inputs.pairs_per_condition }}
+          BASE_SEED: ${{ inputs.base_seed }}
+        run: |
+          python - <<'PY'
+          import os
+          from memory_machine.experiments import run_mm01_experiment
+
+          run_mm01_experiment(
+              n_blocks=int(os.environ["N_BLOCKS"]),
+              pairs_per_condition=int(os.environ["PAIRS_PER_CONDITION"]),
+              base_seed=int(os.environ["BASE_SEED"]),
+              output_dir="results/mm01_run",
+          )
+          PY
+
+      - name: Upload raw results and metadata
+        uses: actions/upload-artifact@v4
+        with:
+          name: mm01-results-${{ github.run_id }}
+          path: results/mm01_run/
+          if-no-files-found: error
+          retention-days: 90
