@@ -117,3 +117,25 @@ def test_random_encoders_require_exactly_one_random_source():
 def test_kwta_rejects_invalid_k():
     with pytest.raises(ValueError):
         KWTAEncoder(k=0, seed=1)
+
+
+def test_batch_transforms_match_single_pattern_transforms():
+    patterns = np.stack([sparse_pattern(), np.roll(sparse_pattern(), 7)])
+    encoders = build_mm01_encoders(seed=91)
+    for encoder in (
+        encoders.identity,
+        encoders.gaussian_threshold,
+        encoders.kwta,
+        encoders.random_hash,
+    ):
+        batch = encoder.transform_batch(patterns)
+        individual = np.stack([encoder.transform(pattern) for pattern in patterns])
+        np.testing.assert_array_equal(batch, individual)
+
+
+def test_batch_transform_rejects_invalid_shape_and_dtype():
+    encoder = IdentityEncoder()
+    with pytest.raises(ValueError):
+        encoder.transform_batch(np.zeros(128, dtype=np.bool_))
+    with pytest.raises(TypeError):
+        encoder.transform_batch(np.zeros((2, 128), dtype=np.int8))
