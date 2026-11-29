@@ -105,7 +105,7 @@ def test_mm01_metadata_is_complete_and_hashes_are_verifiable(tmp_path):
         assert gaussian_hash == parameters["kwta"]["weights_sha256"]
         assert len(parameters["random_hash"]["mapping_sha256"]) == 64
     assert metadata["git_commit_source"] in {
-        "GITHUB_SHA", "git rev-parse", "unavailable"
+        "GITHUB_HEAD_SHA", "GITHUB_SHA", "git rev-parse", "unavailable"
     }
     assert "numpy_version" in metadata["software"]
     assert "python_version" in metadata["software"]
