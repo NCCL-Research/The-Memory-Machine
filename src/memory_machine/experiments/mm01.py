@@ -85,6 +85,9 @@ def _array_sha256(values: np.ndarray) -> str:
 
 def _git_commit() -> tuple[str | None, str]:
     """Return a verified commit identifier, or an explicit unavailable value."""
+    supplied = os.environ.get("GITHUB_HEAD_SHA")
+    if supplied:
+        return supplied, "GITHUB_HEAD_SHA"
     supplied = os.environ.get("GITHUB_SHA")
     if supplied:
         return supplied, "GITHUB_SHA"
