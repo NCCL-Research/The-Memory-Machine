@@ -169,7 +169,7 @@ def run_mm01_experiment(
     block_rows: list[dict] = []
     collision_rows: list[dict] = []
     seed_schedule: list[dict[str, int]] = []
-    encoder_parameter_sets: dict[str, dict] = {}
+    encoder_parameter_sets: list[dict] = []
     encoder_names = ("identity", "gaussian_threshold", "kwta", "random_hash")
 
     for block_index in range(n_blocks):
@@ -178,8 +178,10 @@ def run_mm01_experiment(
         input_rng = np.random.default_rng(input_seed)
         encoders = build_mm01_encoders(seed=encoder_seed)
         seed_schedule.append({"block": block_index, "input_seed": input_seed, "encoder_seed": encoder_seed})
-        if not encoder_parameter_sets:
-            encoder_parameter_sets = _encoder_parameter_metadata(encoders)
+        encoder_parameter_sets.append({
+            "block": block_index,
+            "encoders": _encoder_parameter_metadata(encoders),
+        })
 
         reference_patterns: list[np.ndarray] = []
         comparison_patterns: list[np.ndarray] = []
