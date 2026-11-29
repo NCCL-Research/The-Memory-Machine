@@ -92,14 +92,18 @@ def test_mm01_metadata_is_complete_and_hashes_are_verifiable(tmp_path):
         for entry in metadata["seed_schedule"]
     )
 
-    parameters = metadata["encoder_parameters"]
-    assert set(parameters) == {
-        "identity", "gaussian_threshold", "kwta", "random_hash"
-    }
-    gaussian_hash = parameters["gaussian_threshold"]["weights_sha256"]
-    assert len(gaussian_hash) == 64
-    assert gaussian_hash == parameters["kwta"]["weights_sha256"]
-    assert len(parameters["random_hash"]["mapping_sha256"]) == 64
+    parameter_blocks = metadata["encoder_parameters"]
+    assert len(parameter_blocks) == 2
+    assert [entry["block"] for entry in parameter_blocks] == [0, 1]
+    for entry in parameter_blocks:
+        parameters = entry["encoders"]
+        assert set(parameters) == {
+            "identity", "gaussian_threshold", "kwta", "random_hash"
+        }
+        gaussian_hash = parameters["gaussian_threshold"]["weights_sha256"]
+        assert len(gaussian_hash) == 64
+        assert gaussian_hash == parameters["kwta"]["weights_sha256"]
+        assert len(parameters["random_hash"]["mapping_sha256"]) == 64
     assert metadata["git_commit_source"] in {
         "GITHUB_SHA", "git rev-parse", "unavailable"
     }
