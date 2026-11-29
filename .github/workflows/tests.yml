@@ -12,6 +12,10 @@ permissions:
 jobs:
   pytest:
     runs-on: ubuntu-latest
+    env:
+      # On pull_request events GITHUB_SHA identifies a synthetic merge commit.
+      # Preserve the actual PR source commit for experiment provenance.
+      GITHUB_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
