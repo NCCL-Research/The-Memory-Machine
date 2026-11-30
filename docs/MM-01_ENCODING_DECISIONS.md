@@ -1,8 +1,8 @@
 # MM-01 Encoding Baselines: Decision Draft
 
-**Status:** proposed design choices only. Not preregistered, not confirmatory, and not evidence that any transformation is biologically plausible.
+**Status:** historical proposal; the four computational baselines described here have since been implemented. This document is not an approval record, preregistration, confirmatory protocol, or evidence that any transformation is biologically plausible.
 
-The current protocol names four candidate transformations but does not yet define them sufficiently for reproducible implementation. This document makes the unresolved choices explicit and proposes a conservative software-comparison setup. The proposals should be reviewed before they are treated as the MM-01 specification.
+The implementation is in `src/memory_machine/encoding/encoders.py`. The current protocol draft in `MM-01_PROTOCOL_v0.2_RECOMMENDED.md` is the more recent description of the proposed study. This document is retained to preserve the decision history; code implementation must not be mistaken for researcher approval of the protocol.
 
 ## Shared comparison contract
 
@@ -45,4 +45,4 @@ These are not assumed to be equally informative or biologically equivalent. They
 
 ## Decision status
 
-No encoder has been implemented from these proposals. The existing data, cue, storage, and metric modules are infrastructure only. The MM-01 protocol should be updated only after these choices and the remaining sample-size and uncertainty decisions are explicitly settled.
+The four encoder baselines have been implemented, and the MM-01 runner records their outputs under explicit seed blocks. A separate analysis routine now groups results by realized overlap and resamples seed-block means for descriptive percentile-bootstrap intervals. The MM-01 protocol remains provisional: implementation does not approve the design, sample size, precision target, or confirmatory analysis.
