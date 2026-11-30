@@ -167,3 +167,112 @@ def write_mm01_overlap_analysis(
             writer.writerows(rows)
         paths.append(path)
     return paths[0], paths[1]
+
+
+
+def write_mm01_overlap_plot(
+    analysis: dict[str, list[dict]],
+    output_path: str | Path,
+) -> Path:
+    """Write an SVG of mean output distance against realized overlap.
+
+    Error bars show the percentile-bootstrap interval over seed-block means.
+    The function uses only the Python standard library so plotting does not add
+    a runtime dependency to the research package.
+    """
+    from html import escape
+
+    rows = analysis.get("across_block_curve")
+    if not rows:
+        raise ValueError("analysis must contain a non-empty across_block_curve")
+    required = {
+        "encoder", "realized_input_overlap", "mean_normalized_hamming_distance",
+        "ci95_lower_normalized_hamming_distance",
+        "ci95_upper_normalized_hamming_distance", "n_blocks",
+    }
+    grouped: dict[str, list[dict]] = {}
+    for index, row in enumerate(rows):
+        missing = required.difference(row)
+        if missing:
+            raise ValueError(f"curve row {index} is missing fields: {sorted(missing)}")
+        x = float(row["realized_input_overlap"])
+        y = float(row["mean_normalized_hamming_distance"])
+        lower = float(row["ci95_lower_normalized_hamming_distance"])
+        upper = float(row["ci95_upper_normalized_hamming_distance"])
+        if not all(np.isfinite(value) for value in (x, y, lower, upper)):
+            raise ValueError(f"curve row {index} contains a non-finite value")
+        if not (0.0 <= x <= 1.0 and 0.0 <= lower <= y <= upper <= 1.0):
+            raise ValueError(f"curve row {index} contains values outside [0, 1]")
+        grouped.setdefault(str(row["encoder"]), []).append(row)
+
+    width, height = 820, 540
+    left, top, plot_width, plot_height = 88, 58, 520, 380
+    right = left + plot_width
+    bottom = top + plot_height
+    colors = ("#2563eb", "#dc2626", "#059669", "#7c3aed", "#d97706", "#0891b2")
+
+    def sx(value: float) -> float:
+        return left + value * plot_width
+
+    def sy(value: float) -> float:
+        return top + (1.0 - value) * plot_height
+
+    parts = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}">',
+        '<rect width="100%" height="100%" fill="white"/>',
+        '<text x="410" y="28" text-anchor="middle" font-family="sans-serif" font-size="18" font-weight="600">MM-01: output distance by realized input overlap</text>',
+    ]
+    for tick in range(6):
+        value = tick / 5
+        x, y = sx(value), sy(value)
+        parts.append(f'<line x1="{x:.2f}" y1="{top}" x2="{x:.2f}" y2="{bottom}" stroke="#e5e7eb"/>')
+        parts.append(f'<line x1="{left}" y1="{y:.2f}" x2="{right}" y2="{y:.2f}" stroke="#e5e7eb"/>')
+        parts.append(f'<text x="{x:.2f}" y="{bottom + 24}" text-anchor="middle" font-family="sans-serif" font-size="12">{value:.1f}</text>')
+        parts.append(f'<text x="{left - 14}" y="{y + 4:.2f}" text-anchor="end" font-family="sans-serif" font-size="12">{value:.1f}</text>')
+    parts.extend([
+        f'<line x1="{left}" y1="{bottom}" x2="{right}" y2="{bottom}" stroke="#111827" stroke-width="1.4"/>',
+        f'<line x1="{left}" y1="{top}" x2="{left}" y2="{bottom}" stroke="#111827" stroke-width="1.4"/>',
+        f'<text x="{left + plot_width / 2}" y="{height - 48}" text-anchor="middle" font-family="sans-serif" font-size="14">Realized input overlap (shared active features / 16)</text>',
+        f'<text x="22" y="{top + plot_height / 2}" transform="rotate(-90 22 {top + plot_height / 2})" text-anchor="middle" font-family="sans-serif" font-size="14">Mean normalized output Hamming distance</text>',
+    ])
+
+    for series_index, (encoder, values) in enumerate(sorted(grouped.items())):
+        color = colors[series_index % len(colors)]
+        values.sort(key=lambda row: float(row["realized_input_overlap"]))
+        points = []
+        for row in values:
+            x_value = float(row["realized_input_overlap"])
+            y_value = float(row["mean_normalized_hamming_distance"])
+            lower = float(row["ci95_lower_normalized_hamming_distance"])
+            upper = float(row["ci95_upper_normalized_hamming_distance"])
+            x, y = sx(x_value), sy(y_value)
+            y_low, y_high = sy(lower), sy(upper)
+            points.append(f"{x:.2f},{y:.2f}")
+            tooltip = escape(
+                f'{encoder}; overlap={x_value:.4f}; mean distance={y_value:.4f}; '
+                f'95% CI=[{lower:.4f}, {upper:.4f}]; blocks={row["n_blocks"]}'
+            )
+            parts.append(f'<line x1="{x:.2f}" y1="{y_high:.2f}" x2="{x:.2f}" y2="{y_low:.2f}" stroke="{color}" stroke-width="1.6"/>')
+            parts.append(f'<line x1="{x - 5:.2f}" y1="{y_high:.2f}" x2="{x + 5:.2f}" y2="{y_high:.2f}" stroke="{color}" stroke-width="1.6"/>')
+            parts.append(f'<line x1="{x - 5:.2f}" y1="{y_low:.2f}" x2="{x + 5:.2f}" y2="{y_low:.2f}" stroke="{color}" stroke-width="1.6"/>')
+            parts.append(f'<circle cx="{x:.2f}" cy="{y:.2f}" r="4.5" fill="{color}"><title>{tooltip}</title></circle>')
+        if len(points) > 1:
+            parts.append(f'<polyline points="{" ".join(points)}" fill="none" stroke="{color}" stroke-width="2"/>')
+
+    legend_x, legend_y = 640, 92
+    for index, encoder in enumerate(sorted(grouped)):
+        y = legend_y + index * 28
+        color = colors[index % len(colors)]
+        parts.append(f'<line x1="{legend_x}" y1="{y}" x2="{legend_x + 24}" y2="{y}" stroke="{color}" stroke-width="2.5"/>')
+        parts.append(f'<circle cx="{legend_x + 12}" cy="{y}" r="3.5" fill="{color}"/>')
+        parts.append(f'<text x="{legend_x + 34}" y="{y + 4}" font-family="sans-serif" font-size="12">{escape(encoder)}</text>')
+    parts.extend([
+        f'<text x="{legend_x}" y="{legend_y + len(grouped) * 28 + 12}" font-family="sans-serif" font-size="10" fill="#4b5563">Bars: 95% block-bootstrap CI</text>',
+        f'<text x="{legend_x}" y="{legend_y + len(grouped) * 28 + 28}" font-family="sans-serif" font-size="10" fill="#4b5563">Points: equal-weight block means</text>',
+        f'<text x="{legend_x}" y="{legend_y + len(grouped) * 28 + 44}" font-family="sans-serif" font-size="10" fill="#4b5563">See CSV for contributing block counts</text>',
+        '</svg>',
+    ])
+    path = Path(output_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\\n".join(parts) + "\\n", encoding="utf-8")
+    return path
