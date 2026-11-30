@@ -129,6 +129,9 @@ def analyze_mm01_by_realized_overlap(
         for metric in _METRICS:
             values = np.asarray([cell[f"mean_{metric}"] for cell in cells], dtype=np.float64)
             summary[f"mean_{metric}"] = float(np.mean(values))
+            summary[f"sd_between_blocks_{metric}"] = (
+                float(np.std(values, ddof=1)) if len(values) > 1 else 0.0
+            )
             if len(values) < 2:
                 lower = upper = float(values[0])
             else:
