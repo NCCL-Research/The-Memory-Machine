@@ -29,9 +29,7 @@ The model is an experimental computational framework, not a claim that a simplif
 - **Experiment execution:** a paired MM-01 runner with seed blocks, realized-overlap recording, pair-level outputs, block summaries, and finite-bank collision diagnostics.
 - **Retrieval:** a transparent nearest-neighbour baseline ranked by Hamming distance, returning all minimum-distance ties.
 
-The MM-01 runner is implemented, but its recommended design remains provisional pending researcher approval. No full MM-01 experiment has been run or reported.
-
-A manual GitHub Actions workflow is available under **Actions → Run MM-01 exploratory experiment → Run workflow**. Its default is a small 2-block × 20-pair smoke/pilot run. The proposed 30-block × 200-pair design can be selected as inputs only after the protocol has been reviewed and approved. Each run uploads pair-level CSVs, block summaries, collision diagnostics, and run metadata as a downloadable workflow artifact.
+The MM-01 runner and a separate analysis routine are implemented, but the recommended design remains provisional pending researcher approval. The analysis groups outcomes by realized shared-feature count, summarizes pairs within each seed block, and estimates across-block uncertainty with a percentile bootstrap that resamples blocks rather than individual pairs. No full MM-01 experiment has been run or reported.
 
 ## Manuscript
 
@@ -44,23 +42,31 @@ Install the project and development dependencies with:
     python -m pip install -e ".[dev]"
     python -m pytest
 
-A GitHub Actions workflow runs the test suite on pushes to `main` and pull requests. The suite covers data generation, cue degradation, metrics, storage, retrieval, encoders, and small reproducibility checks for the MM-01 runner. Check the Actions badge above for the current result.
+A GitHub Actions workflow runs the test suite on pushes to `main` and pull requests. The suite covers data generation, cue degradation, metrics, storage, retrieval, encoders, experiment provenance, and realized-overlap analysis. Check the Actions badge above for the current result.
 
 ## Reproducibility and interpretation
 
-Stochastic components require explicit seeds or random-number generators. The MM-01 runner can write pair-level and block-level CSV files plus a JSON metadata record. A small smoke-test run is covered by CI; the full proposed 30-block design has not been run.
+Stochastic components require explicit seeds or random-number generators. The MM-01 runner can write pair-level and block-level CSV files plus a JSON metadata record. `analyze_mm01_by_realized_overlap` produces block-level and across-block curves, with 95% percentile-bootstrap intervals over seed-block means; `write_mm01_overlap_analysis` writes the two analysis tables as separate CSVs, and `write_mm01_overlap_plot` creates a dependency-free SVG curve with block-bootstrap error bars. A small smoke-test run is covered by CI; the full proposed 30-block design has not been run.
 
 Example exploratory smoke test:
 
 ```python
-from memory_machine.experiments import run_mm01_experiment
+from memory_machine.experiments import (
+    analyze_mm01_by_realized_overlap,
+    run_mm01_experiment,
+    write_mm01_overlap_analysis,
+    write_mm01_overlap_plot,
+)
 
-run_mm01_experiment(
+result = run_mm01_experiment(
     n_blocks=2,
     pairs_per_condition=20,
     base_seed=20261128,
     output_dir="results/mm01_smoke_test",
 )
+analysis = analyze_mm01_by_realized_overlap(result["pair_results"])
+write_mm01_overlap_analysis(analysis, "results/mm01_smoke_test/analysis")
+write_mm01_overlap_plot(analysis, "results/mm01_smoke_test/realized_overlap.svg")
 ```
 
 Use a new output directory for each run. Do not overwrite raw outputs. Results must distinguish implementation checks from evidence about memory encoding or retrieval.
