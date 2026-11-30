@@ -238,7 +238,7 @@ def write_mm01_overlap_plot(
 
     for series_index, (encoder, values) in enumerate(sorted(grouped.items())):
         color = colors[series_index % len(colors)]
-        values.sort(key=lambda row: float(row["realized_input_overlap"]))
+        values = sorted(values, key=lambda row: float(row["realized_input_overlap"]))
         points = []
         for row in values:
             x_value = float(row["realized_input_overlap"])
