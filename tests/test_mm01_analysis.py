@@ -42,6 +42,7 @@ def test_analysis_groups_by_realized_overlap_and_seed_block():
     assert four["n_blocks"] == 2
     # Blocks receive equal weight: (0.3 + 0.6) / 2, not a pair-weighted mean.
     assert four["mean_normalized_hamming_distance"] == pytest.approx(0.45)
+    assert four["sd_between_blocks_normalized_hamming_distance"] == pytest.approx(0.3 / (2 ** 0.5))
     assert four["ci95_lower_normalized_hamming_distance"] <= 0.45
     assert four["ci95_upper_normalized_hamming_distance"] >= 0.45
     assert "seed-block means" in four["interval_method"]
