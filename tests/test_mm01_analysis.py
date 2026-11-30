@@ -2,6 +2,7 @@ import csv
 
 import pytest
 
+from memory_machine.experiments.mm01 import run_mm01_experiment
 from memory_machine.experiments.mm01_analysis import (
     analyze_mm01_by_realized_overlap,
     write_mm01_overlap_analysis,
@@ -122,3 +123,21 @@ def test_analysis_plot_is_written_with_axes_legend_and_interval_labels(tmp_path)
 def test_analysis_plot_rejects_missing_curve_data(tmp_path):
     with pytest.raises(ValueError):
         write_mm01_overlap_plot({"across_block_curve": []}, tmp_path / "empty.svg")
+
+
+
+def test_analysis_accepts_actual_mm01_runner_output():
+    run = run_mm01_experiment(
+        n_blocks=2,
+        pairs_per_condition=5,
+        retention_probabilities=(0.0, 0.5, 1.0),
+        base_seed=20261130,
+    )
+    analysis = analyze_mm01_by_realized_overlap(
+        run["pair_results"], bootstrap_samples=200, seed=9
+    )
+    assert {row["encoder"] for row in analysis["across_block_curve"]} == {
+        "identity", "gaussian_threshold", "kwta", "random_hash"
+    }
+    assert all(0.0 <= row["mean_normalized_hamming_distance"] <= 1.0
+               for row in analysis["across_block_curve"])
