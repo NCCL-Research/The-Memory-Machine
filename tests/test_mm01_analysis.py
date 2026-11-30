@@ -5,6 +5,7 @@ import pytest
 from memory_machine.experiments.mm01_analysis import (
     analyze_mm01_by_realized_overlap,
     write_mm01_overlap_analysis,
+    write_mm01_overlap_plot,
 )
 
 
@@ -97,3 +98,26 @@ def test_analysis_writes_separate_block_and_across_block_csvs(tmp_path):
     assert len(block_rows) == 2
     assert len(across_rows) == 1
     assert across_rows[0]["n_blocks"] == "2"
+
+
+
+def test_analysis_plot_is_written_with_axes_legend_and_interval_labels(tmp_path):
+    rows = [
+        make_row(0, 4, 0.25, encoder="identity"),
+        make_row(1, 4, 0.35, encoder="identity"),
+        make_row(0, 8, 0.55, encoder="identity"),
+        make_row(1, 8, 0.65, encoder="identity"),
+    ]
+    analysis = analyze_mm01_by_realized_overlap(rows, bootstrap_samples=200, seed=4)
+    path = write_mm01_overlap_plot(analysis, tmp_path / "curve.svg")
+    svg = path.read_text(encoding="utf-8")
+    assert svg.startswith('<svg xmlns="http://www.w3.org/2000/svg"')
+    assert "Realized input overlap" in svg
+    assert "Mean normalized output Hamming distance" in svg
+    assert "identity" in svg
+    assert "95% block-bootstrap CI" in svg
+
+
+def test_analysis_plot_rejects_missing_curve_data(tmp_path):
+    with pytest.raises(ValueError):
+        write_mm01_overlap_plot({"across_block_curve": []}, tmp_path / "empty.svg")
