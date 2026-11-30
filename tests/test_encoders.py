@@ -139,3 +139,30 @@ def test_batch_transform_rejects_invalid_shape_and_dtype():
         encoder.transform_batch(np.zeros(128, dtype=np.bool_))
     with pytest.raises(TypeError):
         encoder.transform_batch(np.zeros((2, 128), dtype=np.int8))
+
+
+def test_kwta_batch_and_single_transforms_share_tie_breaking():
+    weights = np.zeros((6, 6), dtype=np.float64)
+    encoder = KWTAEncoder(n_features=6, n_active=2, k=3, weights=weights)
+    patterns = np.zeros((4, 6), dtype=np.bool_)
+    batch = encoder.transform_batch(patterns)
+    individual = np.stack([encoder.transform(row) for row in patterns])
+    np.testing.assert_array_equal(batch, individual)
+    np.testing.assert_array_equal(
+        batch,
+        np.tile(np.array([True, True, True, False, False, False]), (4, 1)),
+    )
+
+
+def test_all_encoders_accept_empty_batches_with_stable_output_shape():
+    encoders = build_mm01_encoders(seed=20261129)
+    empty = np.zeros((0, 128), dtype=np.bool_)
+    for encoder in (
+        encoders.identity,
+        encoders.gaussian_threshold,
+        encoders.kwta,
+        encoders.random_hash,
+    ):
+        result = encoder.transform_batch(empty)
+        assert result.shape == (0, 128)
+        assert result.dtype == np.bool_

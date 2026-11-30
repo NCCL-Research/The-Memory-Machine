@@ -6,9 +6,14 @@ measure biological memory, retrieval, or pattern completion.
 from __future__ import annotations
 
 import csv
+from datetime import datetime, timezone
+import hashlib
+import importlib.metadata
 import json
+import os
 from pathlib import Path
 import platform
+import subprocess
 from typing import Iterable
 
 import numpy as np
@@ -66,6 +71,75 @@ def _collision_diagnostics(
     }
 
 
+def _array_sha256(values: np.ndarray) -> str:
+    """Hash an array together with its shape and dtype, independent of repr()."""
+    array = np.ascontiguousarray(values)
+    digest = hashlib.sha256()
+    digest.update(json.dumps({
+        "dtype": array.dtype.str,
+        "shape": list(array.shape),
+    }, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+    digest.update(array.tobytes(order="C"))
+    return digest.hexdigest()
+
+
+def _git_commit() -> tuple[str | None, str]:
+    """Return a verified commit identifier, or an explicit unavailable value."""
+    supplied = os.environ.get("GITHUB_HEAD_SHA")
+    if supplied:
+        return supplied, "GITHUB_HEAD_SHA"
+    supplied = os.environ.get("GITHUB_SHA")
+    if supplied:
+        return supplied, "GITHUB_SHA"
+    try:
+        value = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=2,
+        ).stdout.strip()
+        return (value, "git rev-parse") if value else (None, "unavailable")
+    except (OSError, subprocess.SubprocessError):
+        return None, "unavailable"
+
+
+def _encoder_parameter_metadata(encoders) -> dict[str, dict]:
+    """Describe fixed encoder parameters without embedding large arrays."""
+    return {
+        "identity": {"n_features": encoders.identity.n_features},
+        "gaussian_threshold": {
+            "n_features": encoders.gaussian_threshold.n_features,
+            "n_active": encoders.gaussian_threshold.n_active,
+            "weights_shape": list(encoders.gaussian_threshold.weights.shape),
+            "weights_dtype": encoders.gaussian_threshold.weights.dtype.str,
+            "weights_sha256": _array_sha256(encoders.gaussian_threshold.weights),
+        },
+        "kwta": {
+            "n_features": encoders.kwta.n_features,
+            "n_active": encoders.kwta.n_active,
+            "k": encoders.kwta.k,
+            "weights_shape": list(encoders.kwta.weights.shape),
+            "weights_dtype": encoders.kwta.weights.dtype.str,
+            "weights_sha256": _array_sha256(encoders.kwta.weights),
+        },
+        "random_hash": {
+            "n_features": encoders.random_hash.n_features,
+            "n_buckets": encoders.random_hash.n_buckets,
+            "mapping_shape": list(encoders.random_hash.mapping.shape),
+            "mapping_dtype": encoders.random_hash.mapping.dtype.str,
+            "mapping_sha256": _array_sha256(encoders.random_hash.mapping),
+        },
+    }
+
+
+def _configuration_hash(configuration: dict) -> str:
+    canonical = json.dumps(
+        configuration, sort_keys=True, separators=(",", ":"), allow_nan=False
+    ).encode("utf-8")
+    return hashlib.sha256(canonical).hexdigest()
+
+
 def _write_csv(path: Path, rows: list[dict]) -> None:
     if not rows:
         raise ValueError(f"refusing to write empty result file: {path}")
@@ -97,6 +171,8 @@ def run_mm01_experiment(
     pair_rows: list[dict] = []
     block_rows: list[dict] = []
     collision_rows: list[dict] = []
+    seed_schedule: list[dict[str, int]] = []
+    encoder_parameter_sets: list[dict] = []
     encoder_names = ("identity", "gaussian_threshold", "kwta", "random_hash")
 
     for block_index in range(n_blocks):
@@ -104,6 +180,11 @@ def run_mm01_experiment(
         encoder_seed = int(seed_sequences[2 * block_index + 1].generate_state(1)[0])
         input_rng = np.random.default_rng(input_seed)
         encoders = build_mm01_encoders(seed=encoder_seed)
+        seed_schedule.append({"block": block_index, "input_seed": input_seed, "encoder_seed": encoder_seed})
+        encoder_parameter_sets.append({
+            "block": block_index,
+            "encoders": _encoder_parameter_metadata(encoders),
+        })
 
         reference_patterns: list[np.ndarray] = []
         comparison_patterns: list[np.ndarray] = []
@@ -206,9 +287,8 @@ def run_mm01_experiment(
         _write_csv(destination / "mm01_pair_results.csv", pair_rows)
         _write_csv(destination / "mm01_block_summaries.csv", block_rows)
         _write_csv(destination / "mm01_collision_diagnostics.csv", collision_rows)
-        metadata = {
+        configuration = {
             "study": "MM-01",
-            "status": "exploratory computational run",
             "n_blocks": n_blocks,
             "pairs_per_condition": pairs_per_condition,
             "retention_probabilities": list(probabilities),
@@ -216,8 +296,32 @@ def run_mm01_experiment(
             "input_dimension": 128,
             "input_active_features": 16,
             "encoder_names": list(encoder_names),
-            "python_version": platform.python_version(),
-            "numpy_version": np.__version__,
+            "replication_unit": "seed block",
+            "design_version": 1,
+        }
+        commit, commit_source = _git_commit()
+        try:
+            package_version = importlib.metadata.version("memory-machine")
+        except importlib.metadata.PackageNotFoundError:
+            package_version = None
+        metadata = {
+            "schema_version": 2,
+            "study": "MM-01",
+            "status": "exploratory computational run",
+            "created_at_utc": datetime.now(timezone.utc).isoformat(),
+            "configuration": configuration,
+            "configuration_sha256": _configuration_hash(configuration),
+            "git_commit": commit,
+            "git_commit_source": commit_source,
+            "software": {
+                "python_version": platform.python_version(),
+                "python_implementation": platform.python_implementation(),
+                "platform": platform.platform(),
+                "numpy_version": np.__version__,
+                "memory_machine_version": package_version,
+            },
+            "seed_schedule": seed_schedule,
+            "encoder_parameters": encoder_parameter_sets,
             "replication_unit": "seed block",
             "interpretation_boundary": (
                 "No biological validation, memory retrieval, or pattern-completion "
