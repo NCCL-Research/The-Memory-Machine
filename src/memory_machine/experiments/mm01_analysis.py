@@ -123,6 +123,9 @@ def analyze_mm01_by_realized_overlap(
             "n_blocks": len(cells),
             "n_pairs": int(sum(cell["n_pairs"] for cell in cells)),
             "interval_method": "95% percentile bootstrap over seed-block means",
+            "interval_status": (
+                "computed" if len(cells) >= 2 else "insufficient blocks; degenerate interval"
+            ),
             "bootstrap_samples": bootstrap_samples,
             "bootstrap_seed": int(seed),
         }
