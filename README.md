@@ -46,7 +46,7 @@ A GitHub Actions workflow runs the test suite on pushes to `main` and pull reque
 
 ## Reproducibility and interpretation
 
-Stochastic components require explicit seeds or random-number generators. The MM-01 runner can write pair-level and block-level CSV files plus a JSON metadata record. `analyze_mm01_by_realized_overlap` produces block-level and across-block curves, with 95% percentile-bootstrap intervals over seed-block means; `write_mm01_overlap_analysis` writes the two analysis tables as separate CSVs. A small smoke-test run is covered by CI; the full proposed 30-block design has not been run.
+Stochastic components require explicit seeds or random-number generators. The MM-01 runner can write pair-level and block-level CSV files plus a JSON metadata record. `analyze_mm01_by_realized_overlap` produces block-level and across-block curves, with 95% percentile-bootstrap intervals over seed-block means; `write_mm01_overlap_analysis` writes the two analysis tables as separate CSVs, and `write_mm01_overlap_plot` creates a dependency-free SVG curve with block-bootstrap error bars. A small smoke-test run is covered by CI; the full proposed 30-block design has not been run.
 
 Example exploratory smoke test:
 
@@ -55,6 +55,7 @@ from memory_machine.experiments import (
     analyze_mm01_by_realized_overlap,
     run_mm01_experiment,
     write_mm01_overlap_analysis,
+    write_mm01_overlap_plot,
 )
 
 result = run_mm01_experiment(
@@ -65,6 +66,7 @@ result = run_mm01_experiment(
 )
 analysis = analyze_mm01_by_realized_overlap(result["pair_results"])
 write_mm01_overlap_analysis(analysis, "results/mm01_smoke_test/analysis")
+write_mm01_overlap_plot(analysis, "results/mm01_smoke_test/realized_overlap.svg")
 ```
 
 Use a new output directory for each run. Do not overwrite raw outputs. Results must distinguish implementation checks from evidence about memory encoding or retrieval.
