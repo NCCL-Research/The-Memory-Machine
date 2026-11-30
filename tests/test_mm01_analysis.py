@@ -62,6 +62,7 @@ def test_single_block_reports_degenerate_interval_and_block_count():
     )
     row = result["across_block_curve"][0]
     assert row["n_blocks"] == 1
+    assert row["interval_status"] == "insufficient blocks; degenerate interval"
     assert row["ci95_lower_normalized_hamming_distance"] == 0.25
     assert row["ci95_upper_normalized_hamming_distance"] == 0.25
 
