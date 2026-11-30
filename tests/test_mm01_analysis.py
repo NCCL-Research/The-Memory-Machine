@@ -35,7 +35,7 @@ def test_analysis_groups_by_realized_overlap_and_seed_block():
     at_four = [row for row in block_curve if row["shared_active"] == 4]
     assert len(at_four) == 2
     assert [row["n_pairs"] for row in at_four] == [2, 1]
-    assert [row["mean_normalized_hamming_distance"] for row in at_four] == [0.3, 0.6]
+    assert [row["mean_normalized_hamming_distance"] for row in at_four] == pytest.approx([0.3, 0.6])
 
     across = result["across_block_curve"]
     four = next(row for row in across if row["shared_active"] == 4)
