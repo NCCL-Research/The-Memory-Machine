@@ -1,5 +1,13 @@
-"""Reproducible computational experiment runners."""
+"""Reproducible computational experiment runners and analyses."""
 
 from memory_machine.experiments.mm01 import run_mm01_experiment
+from memory_machine.experiments.mm01_analysis import (
+    analyze_mm01_by_realized_overlap,
+    write_mm01_overlap_analysis,
+)
 
-__all__ = ["run_mm01_experiment"]
+__all__ = [
+    "analyze_mm01_by_realized_overlap",
+    "run_mm01_experiment",
+    "write_mm01_overlap_analysis",
+]
