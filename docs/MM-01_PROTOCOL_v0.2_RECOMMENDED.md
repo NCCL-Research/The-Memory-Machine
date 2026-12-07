@@ -123,6 +123,19 @@ If a later study requires a stronger information-preservation claim, define a se
 7. Report all four encoders, all five input conditions, and all prespecified outcomes. Do not select only favourable metrics.
 8. Do not use the terms “biological pattern separation,” “hippocampal computation,” “memory improvement,” or “pattern completion” as conclusions from this experiment.
 
+### Implemented exploratory uncertainty summary (proposal, not approval)
+
+The current analysis utility implements the following descriptive default, which remains subject to researcher review before it is treated as the approved MM-01 analysis:
+
+1. Aggregate pair-level outcomes within each encoder × realized shared-feature count × seed block.
+2. Give each contributing seed block equal weight when calculating the across-block mean.
+3. Report the sample standard deviation of the contributing block means.
+4. Calculate a 95% percentile-bootstrap interval by resampling contributing seed-block means with replacement (10,000 bootstrap samples by default).
+5. Report the number of contributing blocks for every encoder/overlap cell. If fewer than two blocks contribute, report a degenerate interval explicitly marked as insufficient for interval estimation; do not present it as inferential evidence.
+6. Preserve the block-level table so the summaries and intervals can be independently reconstructed.
+
+The bootstrap random seed is recorded in the analysis output. This procedure is an implemented exploratory summary, not a substitute for a precision justification, a power analysis, or a preregistered confirmatory method. The researcher must approve or revise it before a full or confirmatory run.
+
 ### Precision rule
 
 The initial 30 × 200 design is exploratory. Before confirmatory use, select a precision target for the primary curve (for example, a maximum desired half-width for the across-block confidence interval) and justify it from pilot variability. If that target is not met, increase Monte Carlo sampling according to a written rule rather than inspecting which encoder is ahead.

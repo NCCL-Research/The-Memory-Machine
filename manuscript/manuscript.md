@@ -2,14 +2,14 @@
 
 **Manuscript status:** Preliminary methods/framework draft  
 **Version:** 0.1  
-**Study status:** MM-01 protocol is a design draft; no encoder-comparison experiment has been run.  
+**Study status:** MM-01 protocol is a design draft; encoder baselines and exploratory analysis software are implemented, but no encoder-comparison experiment has been run.  
 **Repository:** https://github.com/NCCL-Research/The-Memory-Machine
 
 > **Drafting note:** This document separates implemented software from proposed experiments. The literature discussion is selective and remains subject to full-text verification and expansion. No experimental results or biological validation are claimed.
 
 ## Abstract
 
-Episodic-memory research motivates computational investigations of how overlapping representations may be distinguished and how stored information may be accessed from incomplete or altered cues. Complementary-learning-systems theory provides an influential computational account of the distinct learning roles proposed for hippocampal and neocortical systems [1]. Experimental work in rats found that small environmental changes altered correlated activity among dentate-gyrus granule cells, while larger changes recruited new CA3 cell populations, suggesting that separation-related transformations need not be confined to one subfield [2]. Human high-resolution fMRI has reported activity patterns consistent with a pattern-separation bias in the combined CA3/dentate-gyrus region, although the method did not functionally resolve those subfields from one another [3]. In behaving rats, simultaneous recordings from dentate gyrus and CA3 during conflicting reference-frame cues provided evidence consistent with separation in dentate-gyrus inputs and completion-like coherence in CA3 outputs [4]. These findings motivate the computational questions considered here; they do not validate the simplified binary framework described in this paper. The Memory Machine is an early-stage, modular computational framework intended to support controlled comparisons of binary representations and retrieval procedures. Its current implementation includes a seeded generator for fixed-sparsity binary pattern pairs with stochastic overlap, utilities for generating missing-feature and feature-substitution cues, binary representation metrics, an in-memory representation store, and a transparent Hamming-distance nearest-neighbour baseline. The software is accompanied by unit tests and documentation specifying input conventions, stochastic controls, and interpretation limits. At the present stage, these components provide reproducible experimental infrastructure rather than a validated model of hippocampal function. The planned MM-01 study will compare candidate transformations under controlled input overlap, with information preservation and retrieval performance evaluated alongside representational similarity. Encoder definitions, sampling decisions, and confirmatory analysis procedures remain under specification. This paper documents the framework's current design and implementation boundary and identifies the experiments required before substantive claims about computational memory mechanisms can be evaluated.
+Episodic-memory research motivates computational investigations of how overlapping representations may be distinguished and how stored information may be accessed from incomplete or altered cues. Complementary-learning-systems theory provides an influential computational account of the distinct learning roles proposed for hippocampal and neocortical systems [1]. Experimental work in rats found that small environmental changes altered correlated activity among dentate-gyrus granule cells, while larger changes recruited new CA3 cell populations, suggesting that separation-related transformations need not be confined to one subfield [2]. Human high-resolution fMRI has reported activity patterns consistent with a pattern-separation bias in the combined CA3/dentate-gyrus region, although the method did not functionally resolve those subfields from one another [3]. In behaving rats, simultaneous recordings from dentate gyrus and CA3 during conflicting reference-frame cues provided evidence consistent with separation in dentate-gyrus inputs and completion-like coherence in CA3 outputs [4]. These findings motivate the computational questions considered here; they do not validate the simplified binary framework described in this paper. The Memory Machine is an early-stage, modular computational framework intended to support controlled comparisons of binary representations and retrieval procedures. Its current implementation includes a seeded generator for fixed-sparsity binary pattern pairs with stochastic overlap, utilities for generating missing-feature and feature-substitution cues, binary representation metrics, an in-memory representation store, and a transparent Hamming-distance nearest-neighbour baseline. The software is accompanied by unit tests and documentation specifying input conventions, stochastic controls, and interpretation limits. Four computational encoder baselines and a paired MM-01 runner are implemented, together with a block-aware analysis routine that groups outcomes by realized input overlap. At the present stage, these components provide experimental infrastructure rather than a validated model of hippocampal function. The proposed MM-01 study will compare candidate transformations under controlled input overlap; its protocol and sampling decisions remain provisional, and no encoder-comparison experiment has been run. This paper documents the framework's current design and implementation boundary and identifies the experiments required before substantive claims about computational memory mechanisms can be evaluated.
 
 **Keywords:** episodic memory; computational neuroscience; hippocampus; pattern separation; pattern completion; binary representations; retrieval; reproducibility
 
@@ -32,7 +32,7 @@ The framework is intended to support investigation of the following questions:
 3. How do candidate retrieval procedures perform when cues contain missing or substituted features?
 4. How sensitive are these outcomes to random seeds, parameter choices, and the composition of the memory set?
 
-These are research questions for subsequent experiments. The current implementation does not answer them.
+These are research questions for subsequent experiments. The current implementation provides software with which some of these questions can be explored, but it does not itself answer them or establish biological validity.
 
 ## 2. Framework overview
 
@@ -40,11 +40,11 @@ The software is organized into separable components:
 
 - **Data generation:** construction of sparse binary pattern pairs with controlled stochastic overlap.
 - **Cue degradation:** generation of missing-feature and feature-substitution cues.
-- **Encoding:** reserved package for candidate transformations; the planned baselines are not yet implemented.
+- **Encoding:** implemented identity, dense Gaussian-threshold, competitive k-winner-take-all, and random-hash binary baselines. These are computational transformations, not biologically validated hippocampal mechanisms.
 - **Storage:** an in-memory collection of fixed-dimensional boolean representations.
 - **Retrieval:** a transparent nearest-neighbour reference procedure.
 - **Evaluation:** binary-vector similarity and distance measures.
-- **Experiments:** reserved package for configuration, random-state management, and result logging.
+- **Experiments:** a paired MM-01 runner records pair-level outputs, seed-block summaries, collision diagnostics, and run-provenance metadata; a separate analysis routine summarizes output distance by realized input overlap.
 
 The architecture is designed to make computational components replaceable. This modularity is an engineering design choice; it does not imply correspondence between software modules and anatomical structures.
 
@@ -108,9 +108,17 @@ The implementation rejects implicit conversion from numeric arrays to boolean ar
 
 These metrics quantify properties of binary representations. They do not independently measure information preservation, successful retrieval, biological pattern separation, or memory performance. In particular, similarity measures must not be interpreted without considering output sparsity and the information retained by the transformation.
 
+### 3.6 Encoder baselines and MM-01 execution
+
+Four binary transformations are implemented as computational baselines: identity; dense Gaussian projection followed by a strict zero threshold; competitive k-winner-take-all using a fixed Gaussian score matrix; and a seeded random feature-to-bucket hash. The MM-01 factory supplies the same Gaussian weight values to the threshold and k-WTA encoders within a seed block. Stochastic parameters remain fixed while the block's input pairs are evaluated.
+
+The experiment runner applies all four transformations to the same generated input pairs within each seed block. It records each pair's target retention probability and realized shared-feature count, together with normalized output Hamming distance, output Jaccard similarity, and output active counts. It also records finite-pattern-bank collision diagnostics and run metadata. These outputs are computational measurements; they are not direct measurements of neural activity, memory performance, or biological pattern separation.
+
+The separate realized-overlap analysis first aggregates pair outcomes within each encoder, realized shared-feature count, and seed block. It then calculates across-block means with equal weight for each contributing block. Its 95% percentile-bootstrap intervals resample seed-block means, not individual pairs. The output also reports between-block dispersion and the number of contributing blocks. An SVG plot displays the across-block mean distance against realized overlap with bootstrap error bars. This respects the protocol's stated replication unit and avoids treating nested pairs as independent encoder replications. A realized-overlap cell can be absent from a block; the analysis reports the number of contributing blocks for each cell. These are exploratory descriptive summaries, not confirmatory inference.
+
 ## 4. Software verification and reproducibility
 
-The repository includes unit tests for input generation, cue degradation, metrics, storage, retrieval, and package structure. The latest recorded GitHub Actions test run associated with code commit `25754a9565652b5df881e39d0828351f1263b894` reported 49 tests passing under Python 3.12.
+The repository includes unit tests for input generation, cue degradation, metrics, storage, retrieval, encoder behaviour, experiment provenance, and MM-01 analysis. A GitHub Actions workflow runs the test suite under Python 3.12; test outcomes are tied to the specific commit and workflow run rather than treated as evidence of scientific validity.
 
 This result is a software-verification statement: the tested functions passed the assertions in the test suite for that code revision and environment. It is not evidence that the framework is scientifically valid, that all possible inputs have been tested, or that any memory hypothesis is supported.
 
@@ -120,14 +128,14 @@ Stochastic functions require explicit seeds or random-number generators. For fut
 
 MM-01 is a proposed controlled computational study of how candidate transformations alter similarity between sparse binary input patterns with controlled overlap. Its protocol remains a design draft and is not preregistered.
 
-The current draft names four candidate conditions:
+The protocol draft names four candidate conditions, which now have corresponding software implementations:
 
 1. identity transformation;
 2. random projection followed by binary thresholding;
 3. competitive k-winner-take-all (k-WTA);
 4. random-hash control.
 
-A separate design document proposes possible definitions and defaults for these transformations. Those choices have not been approved as a locked specification, and no encoder has yet been implemented. Before the study is run, the output representation, dimensions, parameterization, random-state handling, and tie-breaking rules must be fixed.
+The implementation follows the proposed definitions in the protocol draft. Their existence in code does not mean the protocol has been approved or locked. Before the study is run, the researcher must review and approve the output representation, dimensions, parameterization, random-state handling, tie-breaking rules, sample design, and analysis decisions.
 
 The planned outcomes include realized input overlap, output Hamming distance where applicable, output Jaccard similarity where active-set semantics are meaningful, an independently defined information-preservation measure, and variability across independent random seeds. The experimental unit, sample sizes, number of seeds, and uncertainty-estimation procedure remain undecided.
 
@@ -139,7 +147,7 @@ The current framework has several important limitations.
 
 First, it uses sparse binary vectors and does not represent the full complexity of episodic experiences, including temporal, contextual, multimodal, and relational structure.
 
-Second, the current implementation does not include an encoder. The proposed transformation families therefore cannot yet be compared empirically.
+Second, the implemented encoders are deliberately simple binary transformations. They do not model the full dynamics, connectivity, learning rules, or biological diversity of hippocampal circuitry.
 
 Third, the nearest-neighbour baseline uses uniform Hamming distance. It does not model feature salience, correlated features, learned associations, or latent-state inference.
 
@@ -153,19 +161,18 @@ Finally, no experimental results, biological data, human-subject data, or extern
 
 The next development stages are:
 
-1. finalize and version the MM-01 encoder specification;
-2. implement identity and candidate transformation baselines with explicit configuration;
-3. define information-preservation and retrieval outcomes before comparing encoders;
-4. determine experimental units, sample sizes, seed structure, and uncertainty procedures;
-5. implement experiment orchestration and provenance-aware result logging;
-6. run exploratory checks, revise the protocol, and only then define any confirmatory analysis;
-7. report all outcomes, including null or unfavourable results, with the limitations of the computational abstraction.
+1. review and approve or revise the MM-01 encoder and sampling specification;
+2. define an independently justified information-preservation or held-out decoding outcome before interpreting representational distance;
+3. specify the precision target and any confirmatory uncertainty procedure before a confirmatory run;
+4. conduct a limited exploratory software/pilot check only after protocol decisions are approved;
+5. inspect data integrity, realized-overlap coverage, and block-level variability;
+6. report all outcomes, including null or unfavourable results, with the limitations of the computational abstraction.
 
 A later retrieval study will need to distinguish selecting a stored episode from reconstructing a representation. Any claim about pattern completion will require an explicit reconstruction target and evaluation procedure.
 
 ## 8. Conclusion
 
-The Memory Machine currently provides a tested software foundation for controlled binary-pattern generation, cue degradation, representation metrics, storage, and a nearest-neighbour retrieval reference. It is an early computational framework, not a validated hippocampal model. MM-01 remains a proposed experiment whose encoder definitions and analysis decisions must be finalized before results can be interpreted. The framework's immediate contribution is to make these computational comparisons explicit, modular, and reproducible.
+The Memory Machine currently provides a software foundation for controlled binary-pattern generation, cue degradation, representation metrics, storage, nearest-neighbour selection, four binary encoder baselines, a paired MM-01 runner, and block-aware analysis by realized input overlap. It is an early computational framework, not a validated hippocampal model. MM-01 remains a proposed experiment whose protocol and interpretation decisions must be approved before results can be interpreted. The framework's immediate contribution is to make these computational comparisons explicit, modular, and reproducible.
 
 ## References
 
