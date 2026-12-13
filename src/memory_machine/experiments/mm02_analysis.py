@@ -213,7 +213,8 @@ def summarize_mm02_results(
             path = directory / f"mm02_{name}.csv"
             path.parent.mkdir(parents=True, exist_ok=True)
             with path.open("w", newline="", encoding="utf-8") as handle:
-                writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
+                fieldnames = list(dict.fromkeys(name for row in rows for name in row))
+                writer = csv.DictWriter(handle, fieldnames=fieldnames)
                 writer.writeheader()
                 writer.writerows(rows)
     return output
