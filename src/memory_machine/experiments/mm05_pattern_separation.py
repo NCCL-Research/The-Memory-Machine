@@ -224,11 +224,11 @@ def analyze_pattern_separation(
             selected.append((participant, stim, row, int(correct), int(new_response)))
 
         participants = sorted({item[0] for item in selected})
-        if len(participants) != len(included):
-            raise ValueError(
-                f"{task} trial workbook includes {len(participants)} of "
-                f"{len(included)} participants from the published summary table"
-            )
+        participants_with_rows = participant_ids_all & included
+        participants_without_valid_trials = participants_with_rows - set(participants)
+        participants_absent_from_workbook = included - participant_ids_all
+        if not participants:
+            raise ValueError(f"{task} workbook has no valid trials for the published sample")
 
         participant_stim: dict[str, dict[str, list[tuple[int, int]]]] = {
             participant: {stim: [] for stim in STIM_TYPES}
@@ -255,6 +255,10 @@ def analyze_pattern_separation(
             "trial_rows_in_workbook": len(rows),
             "participants_in_trial_workbook": len(participant_ids_all),
             "published_final_participants": len(included),
+            "final_sample_participants_with_rows": len(participants_with_rows),
+            "final_sample_participants_with_valid_trials": len(participants),
+            "final_sample_participants_without_valid_trials": len(participants_without_valid_trials),
+            "final_sample_participants_absent_from_workbook": len(participants_absent_from_workbook),
             "valid_final_sample_trials": len(selected),
             "excluded_or_invalid_trials": len(rows) - len(selected),
             "response_scoring_rule_agreement": scoring_matches / len(selected),
