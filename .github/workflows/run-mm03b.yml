@@ -48,7 +48,7 @@ jobs:
               if row["bank_size"] == 128:
                   print(
                       "MM03B_OVERALL|"
-                      f"sparsity={row['encoder']}|"
+                      f"sparsity={row['encoder']}|threshold_fraction={row['threshold_fraction']}|"
                       f"f1={row['f1_mean']:.6f}|"
                       f"f1_ci=[{row['f1_ci_low']:.6f},{row['f1_ci_high']:.6f}]|"
                       f"exact={row['exact_reconstruction_mean']:.6f}|"
@@ -69,10 +69,10 @@ jobs:
           for row in analysis["cell_summaries"]:
               if row["bank_size"] == 128:
                   k = int(row["encoder"].split("k")[-1])
-                  if row["omissions"] == int(0.75 * k) and row["intrusions"] == int(0.75 * k):
+                  if row["omissions"] == int(0.75 * k + 0.5) and row["intrusions"] == int(0.75 * k + 0.5):
                       print(
                           "MM03B_HARD_CUE|"
-                          f"sparsity={k}|"
+                          f"sparsity={k}|threshold_fraction={row['threshold_fraction']}|"
                           f"f1={row['f1_mean']:.6f}|"
                           f"precision={row['precision_mean']:.6f}|"
                           f"recall={row['recall_mean']:.6f}|"
