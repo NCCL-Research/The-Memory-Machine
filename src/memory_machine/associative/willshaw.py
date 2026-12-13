@@ -45,9 +45,8 @@ class WillshawAssociativeMemory:
                 f"patterns have {values.shape[1]} features; expected {self._n_features}"
             )
         n_features = int(values.shape[1])
-        weights = np.zeros((n_features, n_features), dtype=np.bool_)
-        for pattern in values:
-            weights |= np.logical_and(pattern[:, None], pattern[None, :])
+        numeric = values.astype(np.int32)
+        weights = (numeric.T @ numeric) > 0
         self._n_features = n_features
         self._weights = weights
         self._n_patterns = int(values.shape[0])
@@ -77,7 +76,9 @@ class WillshawAssociativeMemory:
             raise TypeError("cue must be a one-dimensional boolean array")
         if values.size != self._weights.shape[0]:
             raise ValueError("cue dimensionality does not match stored patterns")
-        return (values.astype(np.int64) @ self._weights.astype(np.int64)).astype(np.int64)
+        # Summing only cue-selected rows avoids converting the full matrix
+        # to an integer array on every retrieval.
+        return self._weights[values].sum(axis=0, dtype=np.int64)
 
     def recall(self, cue: ArrayLike, *, threshold: int) -> BinaryPattern:
         """Return output features whose activation scores meet threshold."""
