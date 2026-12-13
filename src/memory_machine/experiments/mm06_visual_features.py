@@ -1,0 +1,544 @@
+"""MM-06: visual-feature and MM-01 encoder comparison on fractal stimuli.
+
+Only the object-recognition stimuli referenced by the public OSF behavioural
+workbook are downloaded. Raw images and participant identifiers are never
+included in exported artifacts.
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import io
+import json
+import urllib.parse
+import urllib.request
+from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path, PurePosixPath
+from typing import Any
+
+import numpy as np
+
+from memory_machine.encoding.encoders import build_mm01_encoders
+from memory_machine.experiments.mm05_pattern_separation import (
+    _load_workbook_rows,
+    _normalise_id,
+    _participant_bootstrap,
+    download_osf_workbooks,
+)
+
+STIMULI_REPO = "zs-nemecz/terkepesz"
+STIMULI_BRANCH = "master"
+ENCODER_NAMES = (
+    "identity",
+    "gaussian_threshold",
+    "kwta",
+    "random_hash",
+)
+RAW_FEATURE_NAMES = ("pixel", "histogram", "ssim", "hog")
+
+
+def _basename(value: Any) -> str:
+    return PurePosixPath(str(value).replace("\\", "/")).name.casefold()
+
+
+def _top_k_binary(values: np.ndarray, k: int = 16) -> np.ndarray:
+    """Encode a 16x8 grid as a 128-bit code with exactly k active patches."""
+    array = np.asarray(values, dtype=np.float64).reshape(-1)
+    if array.size != 128:
+        raise ValueError("visual patch vector must contain exactly 128 values")
+    if not 1 <= k <= 128:
+        raise ValueError("k must be between 1 and 128")
+    indices = np.argsort(-array, kind="stable")[:k]
+    result = np.zeros(128, dtype=np.bool_)
+    result[indices] = True
+    return result
+
+
+def _cosine_similarity(left: np.ndarray, right: np.ndarray) -> float:
+    a = np.asarray(left, dtype=np.float64).reshape(-1)
+    b = np.asarray(right, dtype=np.float64).reshape(-1)
+    denominator = float(np.linalg.norm(a) * np.linalg.norm(b))
+    if denominator == 0.0:
+        return 1.0 if np.array_equal(a, b) else 0.0
+    return float(np.dot(a, b) / denominator)
+
+
+def _pearson_similarity(left: np.ndarray, right: np.ndarray) -> float:
+    a = np.asarray(left, dtype=np.float64).reshape(-1)
+    b = np.asarray(right, dtype=np.float64).reshape(-1)
+    if np.std(a) == 0.0 or np.std(b) == 0.0:
+        return 1.0 if np.array_equal(a, b) else 0.0
+    return float(np.corrcoef(a, b)[0, 1])
+
+
+def _image_features(image_bytes: bytes) -> dict[str, np.ndarray | float]:
+    from PIL import Image
+    from skimage.feature import hog
+
+    image = Image.open(io.BytesIO(image_bytes)).convert("RGB")
+    resized = image.resize((64, 64), Image.Resampling.LANCZOS)
+    gray_image = resized.convert("L")
+    gray = np.asarray(gray_image, dtype=np.float32) / 255.0
+    rgb = np.asarray(resized, dtype=np.uint8)
+
+    small = gray_image.resize((16, 8), Image.Resampling.LANCZOS)
+    patch_values = np.asarray(small, dtype=np.float32).reshape(-1)
+
+    hist_parts = []
+    for channel in range(3):
+        histogram, _ = np.histogram(
+            rgb[:, :, channel], bins=16, range=(0, 256)
+        )
+        histogram = histogram.astype(np.float64)
+        histogram /= max(float(histogram.sum()), 1.0)
+        hist_parts.append(histogram)
+    color_histogram = np.concatenate(hist_parts)
+
+    hog_features = hog(
+        gray,
+        orientations=9,
+        pixels_per_cell=(8, 8),
+        cells_per_block=(2, 2),
+        block_norm="L2-Hys",
+        feature_vector=True,
+    )
+    return {
+        "gray": gray,
+        "patch_code": _top_k_binary(patch_values, k=16),
+        "histogram": color_histogram,
+        "hog": np.asarray(hog_features, dtype=np.float64),
+    }
+
+
+def _pair_features(
+    current: dict,
+    encoded: dict,
+) -> dict[str, float]:
+    from skimage.metrics import structural_similarity
+
+    gray_current = current["gray"]
+    gray_encoded = encoded["gray"]
+    pixel_similarity = _pearson_similarity(gray_current, gray_encoded)
+    histogram_similarity = _cosine_similarity(
+        current["histogram"], encoded["histogram"]
+    )
+    hog_similarity = _cosine_similarity(current["hog"], encoded["hog"])
+    ssim_similarity = float(structural_similarity(
+        gray_current, gray_encoded, data_range=1.0
+    ))
+    return {
+        "pixel": 1.0 - pixel_similarity,
+        "histogram": 1.0 - histogram_similarity,
+        "ssim": 1.0 - ssim_similarity,
+        "hog": 1.0 - hog_similarity,
+    }
+
+
+def _download_image_features(
+    filenames: set[str],
+    cache_dir: Path,
+) -> dict[str, dict]:
+    request = urllib.request.Request(
+        f"https://api.github.com/repos/{STIMULI_REPO}/git/trees/"
+        f"{STIMULI_BRANCH}?recursive=1",
+        headers={"User-Agent": "The-Memory-Machine-MM06/1.0"},
+    )
+    with urllib.request.urlopen(request, timeout=60) as response:
+        tree = json.loads(response.read().decode("utf-8"))["tree"]
+
+    path_map: dict[str, str] = {}
+    for item in tree:
+        path = item.get("path", "")
+        if (
+            item.get("type") == "blob"
+            and path.startswith("html/resources/stimuli/")
+            and path.lower().endswith((".jpg", ".jpeg", ".png"))
+        ):
+            name = PurePosixPath(path).name.casefold()
+            if name in path_map and path_map[name] != path:
+                raise ValueError(f"duplicate stimulus basename in source repository: {name}")
+            path_map[name] = path
+
+    missing = filenames - set(path_map)
+    if missing:
+        raise FileNotFoundError(
+            f"{len(missing)} referenced stimuli are absent from the source repository"
+        )
+
+    cache_dir.mkdir(parents=True, exist_ok=True)
+
+    def fetch_one(name: str) -> tuple[str, dict]:
+        relative_path = path_map[name]
+        local_path = cache_dir / name
+        if local_path.exists():
+            data = local_path.read_bytes()
+        else:
+            url = (
+                f"https://raw.githubusercontent.com/{STIMULI_REPO}/"
+                f"{STIMULI_BRANCH}/{urllib.parse.quote(relative_path, safe='/')}"
+            )
+            req = urllib.request.Request(
+                url, headers={"User-Agent": "The-Memory-Machine-MM06/1.0"}
+            )
+            with urllib.request.urlopen(req, timeout=90) as response:
+                data = response.read()
+            local_path.write_bytes(data)
+        return name, _image_features(data)
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        return dict(pool.map(fetch_one, sorted(filenames)))
+
+
+def _group_cv(
+    rows: list[dict],
+    feature_sets: dict[str, tuple[str, ...]],
+    *,
+    seed: int,
+    n_bootstrap: int,
+) -> list[dict]:
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.metrics import (
+        accuracy_score, balanced_accuracy_score, brier_score_loss,
+        log_loss, roc_auc_score,
+    )
+    from sklearn.model_selection import GroupKFold
+    from sklearn.pipeline import make_pipeline
+    from sklearn.preprocessing import StandardScaler
+
+    groups = np.asarray([row["participant"] for row in rows])
+    y = np.asarray([row["response_new"] for row in rows], dtype=np.int64)
+    unique_groups = np.unique(groups)
+    if len(unique_groups) < 3:
+        raise ValueError("at least three participants are required for grouped CV")
+    splitter = GroupKFold(n_splits=min(5, len(unique_groups)))
+    rng = np.random.default_rng(seed)
+    output = []
+    for model_name, feature_names in feature_sets.items():
+        X = np.asarray([
+            [row[name] for name in feature_names]
+            for row in rows
+        ], dtype=np.float64)
+        predictions = np.full(y.shape, np.nan, dtype=np.float64)
+        for train, test in splitter.split(X, y, groups):
+            model = make_pipeline(
+                StandardScaler(),
+                LogisticRegression(C=1.0, max_iter=2000),
+            )
+            model.fit(X[train], y[train])
+            predictions[test] = model.predict_proba(X[test])[:, 1]
+
+        per_subject = {}
+        for participant in unique_groups:
+            mask = groups == participant
+            subject_y = y[mask]
+            subject_p = predictions[mask]
+            if not np.all(np.isfinite(subject_p)):
+                continue
+            per_subject[participant] = {
+                "auc": (
+                    float(roc_auc_score(subject_y, subject_p))
+                    if len(np.unique(subject_y)) == 2 else float("nan")
+                ),
+                "brier": float(brier_score_loss(subject_y, subject_p)),
+                "log_loss": float(log_loss(subject_y, subject_p, labels=[0, 1])),
+                "accuracy": float(accuracy_score(subject_y, subject_p >= 0.5)),
+                "balanced_accuracy": float(
+                    balanced_accuracy_score(subject_y, subject_p >= 0.5)
+                ),
+            }
+        row = {
+            "model": model_name,
+            "cv_scheme": f"{min(5, len(unique_groups))}-fold GroupKFold by participant",
+            "n_trials": len(rows),
+            "n_participants": len(per_subject),
+        }
+        for metric in ("auc", "brier", "log_loss", "accuracy", "balanced_accuracy"):
+            values = [
+                value[metric] for value in per_subject.values()
+                if np.isfinite(value[metric])
+            ]
+            mean, low, high = _participant_bootstrap(
+                values, rng=rng, n_bootstrap=n_bootstrap
+            )
+            row[f"mean_subject_{metric}"] = mean
+            row[f"subject_{metric}_ci_low"] = low
+            row[f"subject_{metric}_ci_high"] = high
+        output.append(row)
+    return output
+
+
+def run_mm06(
+    *,
+    cache_dir: str | Path = "external/mm06",
+    output_dir: str | Path = "artifacts/mm06",
+    base_seed: int = 20261221,
+    n_seed_blocks: int = 30,
+    n_bootstrap: int = 10_000,
+) -> dict[str, list[dict]]:
+    from scipy.stats import pearsonr, spearmanr
+
+    cache = Path(cache_dir)
+    cache.mkdir(parents=True, exist_ok=True)
+    workbooks = download_osf_workbooks(cache / "osf")
+    _, object_rows = _load_workbook_rows(workbooks["OBJ"])
+    _, summary_rows = _load_workbook_rows(workbooks["SUMMARY"])
+    included = {
+        _normalise_id(row.get("Online_ID"))
+        for row in summary_rows if _normalise_id(row.get("Online_ID"))
+    }
+
+    trial_rows = []
+    filenames = set()
+    for row in object_rows:
+        participant = _normalise_id(row.get("online_ID"))
+        stim = str(row.get("StimType", "")).strip().upper()
+        correct = row.get("ResponseCorrect")
+        response_new = row.get("ResponseNew")
+        if participant not in included or stim not in ("TARGET", "LURE"):
+            continue
+        try:
+            if float(correct) not in (0.0, 1.0) or float(response_new) not in (0.0, 1.0):
+                continue
+            rating1 = float(row["RATING_Enc1_to_Rec"])
+            rating2 = float(row["RATING_Enc2_to_Rec"])
+        except (TypeError, ValueError, KeyError):
+            continue
+        current = _basename(row.get("CurrentImage"))
+        image_a = _basename(row.get("TripletMemberA"))
+        image_b = _basename(row.get("TripletMemberB"))
+        if not current or not image_a or not image_b:
+            continue
+        filenames.update((current, image_a, image_b))
+        trial_rows.append({
+            "participant": participant,
+            "stim_type": stim,
+            "response_new": int(float(response_new)),
+            "rating1": rating1,
+            "rating2": rating2,
+            "current": current,
+            "image_a": image_a,
+            "image_b": image_b,
+        })
+
+    image_features = _download_image_features(
+        filenames, cache / "stimuli"
+    )
+    input_patterns = {
+        name: image_features[name]["patch_code"]
+        for name in filenames
+    }
+
+    encoded: dict[str, list[dict[str, np.ndarray]]] = {
+        name: [] for name in ENCODER_NAMES
+    }
+    for block in range(n_seed_blocks):
+        encoder_set = build_mm01_encoders(seed=base_seed + block)
+        encoder_map = {
+            "identity": encoder_set.identity,
+            "gaussian_threshold": encoder_set.gaussian_threshold,
+            "kwta": encoder_set.kwta,
+            "random_hash": encoder_set.random_hash,
+        }
+        for encoder_name, encoder in encoder_map.items():
+            encoded[encoder_name].append({
+                image_name: encoder.transform(pattern)
+                for image_name, pattern in input_patterns.items()
+            })
+
+    enriched_rows = []
+    pair_values: dict[tuple[str, str, str], list[tuple[float, float]]] = defaultdict(list)
+    for row in trial_rows:
+        current = image_features[row["current"]]
+        image_a = image_features[row["image_a"]]
+        image_b = image_features[row["image_b"]]
+        pair_a = _pair_features(current, image_a)
+        pair_b = _pair_features(current, image_b)
+        enriched = dict(row)
+        for feature in RAW_FEATURE_NAMES:
+            enriched[f"{feature}_d1"] = pair_a[feature]
+            enriched[f"{feature}_d2"] = pair_b[feature]
+        for encoder_name in ENCODER_NAMES:
+            d1_values = []
+            d2_values = []
+            for block in range(n_seed_blocks):
+                representations = encoded[encoder_name][block]
+                current_code = representations[row["current"]]
+                a_code = representations[row["image_a"]]
+                b_code = representations[row["image_b"]]
+                d1_values.append(float(np.mean(current_code != a_code)))
+                d2_values.append(float(np.mean(current_code != b_code)))
+            enriched[f"{encoder_name}_d1"] = float(np.mean(d1_values))
+            enriched[f"{encoder_name}_d2"] = float(np.mean(d2_values))
+            enriched[f"{encoder_name}_min"] = float(np.mean(np.minimum(d1_values, d2_values)))
+        enriched_rows.append(enriched)
+
+        if row["stim_type"] == "LURE":
+            pair_values[("Enc1", row["current"], row["image_a"])].append(
+                (row["rating1"], pair_a["pixel"])
+            )
+            pair_values[("Enc2", row["current"], row["image_b"])].append(
+                (row["rating2"], pair_b["pixel"])
+            )
+
+    correlation_rows = []
+    for encoder_label in ("Enc1", "Enc2"):
+        for feature in RAW_FEATURE_NAMES:
+            pair_map: dict[tuple[str, str], list[tuple[float, float]]] = defaultdict(list)
+            for (label, current, encoded_name), values in pair_values.items():
+                if label != encoder_label:
+                    continue
+                # Recompute the requested feature for the unique pair below.
+                pair_map[(current, encoded_name)].extend(values)
+            ratings = []
+            distances = []
+            for values in pair_map.values():
+                ratings.append(float(np.mean([x[0] for x in values])))
+                if feature == "pixel":
+                    distances.append(float(np.mean([x[1] for x in values])))
+                else:
+                    # Retrieve the corresponding feature distance from a unique pair.
+                    pair = next(
+                        (
+                            (row["current"], row["image_a"] if encoder_label == "Enc1" else row["image_b"])
+                            for row in enriched_rows
+                            if (row["current"], row["image_a"] if encoder_label == "Enc1" else row["image_b"])
+                            in pair_map
+                        ),
+                        None,
+                    )
+                    # Use a direct pair lookup to avoid depending on trial order.
+                    distances = []
+                    for (current_name, encoded_name), vals in pair_map.items():
+                        sample = next(
+                            row for row in enriched_rows
+                            if row["current"] == current_name
+                            and (row["image_a"] if encoder_label == "Enc1" else row["image_b"]) == encoded_name
+                        )
+                        distances.append(float(np.mean([
+                            sample[f"{feature}_d1" if encoder_label == "Enc1" else f"{feature}_d2"]
+                        ])))
+                    break
+            if len(ratings) >= 3 and len(distances) == len(ratings):
+                pearson = pearsonr(ratings, distances)
+                spearman = spearmanr(ratings, distances)
+                correlation_rows.append({
+                    "encoding_reference": encoder_label,
+                    "visual_feature": feature,
+                    "n_unique_image_pairs": len(ratings),
+                    "pearson_r": float(pearson.statistic),
+                    "pearson_p": float(pearson.pvalue),
+                    "spearman_rho": float(spearman.statistic),
+                    "spearman_p": float(spearman.pvalue),
+                })
+
+    feature_sets = {
+        "human_ratings": ("rating1", "rating2"),
+        "pixel_similarity": ("pixel_d1", "pixel_d2"),
+        "color_histogram": ("histogram_d1", "histogram_d2"),
+        "structural_similarity": ("ssim_d1", "ssim_d2"),
+        "hog_features": ("hog_d1", "hog_d2"),
+        "mm01_identity": ("identity_d1", "identity_d2"),
+        "mm01_gaussian_threshold": ("gaussian_threshold_d1", "gaussian_threshold_d2"),
+        "mm01_kwta": ("kwta_d1", "kwta_d2"),
+        "mm01_random_hash": ("random_hash_d1", "random_hash_d2"),
+        "mm01_kwta_plus_ratings": (
+            "kwta_d1", "kwta_d2", "rating1", "rating2"
+        ),
+    }
+    cv_rows = _group_cv(
+        enriched_rows,
+        feature_sets,
+        seed=base_seed + 999,
+        n_bootstrap=n_bootstrap,
+    )
+
+    counts = [{
+        "published_final_sample": len(included),
+        "participants_with_valid_target_lure_trials": len({
+            row["participant"] for row in enriched_rows
+        }),
+        "valid_target_lure_trials": len(enriched_rows),
+        "unique_stimulus_images": len(filenames),
+        "image_files_featured": len(image_features),
+        "encoder_seed_blocks": n_seed_blocks,
+        "input_code_dimensions": 128,
+        "input_active_features": 16,
+        "current_image_equals_triplet_A_targets": sum(
+            row["stim_type"] == "TARGET" and row["current"] == row["image_a"]
+            for row in trial_rows
+        ),
+        "current_image_equals_triplet_C_lures": sum(
+            row["stim_type"] == "LURE"
+            and row["current"] == _basename(row.get("TripletMemberC"))
+            for row in object_rows
+            if _normalise_id(row.get("online_ID")) in included
+        ),
+        "scope": "object-recognition behavior and public fractal stimulus images only",
+    }]
+    metadata = [{
+        "analysis": "MM-06 visual feature and MM-01 encoder comparison",
+        "visual_input": "grayscale 16x8 patch means; top 16 of 128 patches active",
+        "visual_baselines": "pixel correlation, RGB histogram cosine, SSIM, HOG cosine",
+        "memory_encoders": "MM-01 identity, Gaussian threshold, k-WTA, random hash",
+        "randomization": f"{n_seed_blocks} fixed encoder seed blocks",
+        "evaluation": "5-fold GroupKFold by participant; target and lure trials only",
+        "interpretation_limit": "visual and behavioral prediction; not a neural or biological validation",
+        "privacy": "participant identifiers and image files are not exported",
+    }]
+    return {
+        "counts": counts,
+        "feature_correlations": correlation_rows,
+        "cross_validation": cv_rows,
+        "metadata": metadata,
+    }
+
+
+def _write_rows(path: Path, rows: list[dict]) -> None:
+    if not rows:
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fields = list(dict.fromkeys(key for row in rows for key in row))
+    with path.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fields)
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--cache-dir", type=Path, default=Path("external/mm06"))
+    parser.add_argument("--output-dir", type=Path, default=Path("artifacts/mm06"))
+    parser.add_argument("--seed-blocks", type=int, default=30)
+    parser.add_argument("--bootstrap", type=int, default=10_000)
+    args = parser.parse_args()
+    result = run_mm06(
+        cache_dir=args.cache_dir,
+        output_dir=args.output_dir,
+        n_seed_blocks=args.seed_blocks,
+        n_bootstrap=args.bootstrap,
+    )
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+    for name, rows in result.items():
+        _write_rows(args.output_dir / f"mm06_{name}.csv", rows)
+    print(f"MM06_COUNTS|{result['counts'][0]}")
+    for row in result["feature_correlations"]:
+        print(
+            "MM06_CORR|"
+            f"reference={row['encoding_reference']}|feature={row['visual_feature']}|"
+            f"n_pairs={row['n_unique_image_pairs']}|"
+            f"spearman={row['spearman_rho']:.6f}|p={row['spearman_p']:.6g}"
+        )
+    for row in result["cross_validation"]:
+        print(
+            "MM06_CV|"
+            f"model={row['model']}|"
+            f"mean_subject_auc={row['mean_subject_auc']:.6f}|"
+            f"auc_ci=[{row['subject_auc_ci_low']:.6f},{row['subject_auc_ci_high']:.6f}]|"
+            f"mean_subject_brier={row['mean_subject_brier']:.6f}|"
+            f"mean_subject_log_loss={row['mean_subject_log_loss']:.6f}"
+        )
+
+
+if __name__ == "__main__":
+    main()
