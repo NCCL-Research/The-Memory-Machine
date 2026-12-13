@@ -45,7 +45,7 @@ jobs:
           print(f"block_summary_rows={len(analysis['block_summaries'])}")
           print(f"contrast_rows={len(analysis['contrasts'])}")
           for row in analysis["overall_summaries"]:
-              if row["bank_size"] == 128 and row["threshold_fraction"] == 1.0:
+              if row["bank_size"] == 128:
                   print(
                       "MM03B_OVERALL|"
                       f"sparsity={row['encoder']}|"
@@ -55,16 +55,19 @@ jobs:
                       f"unique={row['unique_correct_mean']:.6f}|"
                       f"baseline_unique={row['baseline_unique_correct_mean']:.6f}"
                   )
+          network_groups = {}
           for row in result["network"]:
               if row["bank_size"] == 128:
-                  print(
-                      "MM03B_NETWORK|"
-                      f"sparsity={row['n_active']}|block={row['seed_block']}|"
-                      f"empirical_density={row['synapse_density']:.6f}|"
-                      f"expected_density={row['expected_synapse_density_approx']:.6f}"
-                  )
+                  network_groups.setdefault(row["n_active"], []).append(row)
+          for sparsity, rows in sorted(network_groups.items()):
+              print(
+                  "MM03B_NETWORK|"
+                  f"sparsity={sparsity}|"
+                  f"empirical_density={sum(r['synapse_density'] for r in rows) / len(rows):.6f}|"
+                  f"expected_density={sum(r['expected_synapse_density_approx'] for r in rows) / len(rows):.6f}"
+              )
           for row in analysis["cell_summaries"]:
-              if row["bank_size"] == 128 and row["threshold_fraction"] == 1.0:
+              if row["bank_size"] == 128:
                   k = int(row["encoder"].split("k")[-1])
                   if row["omissions"] == int(0.75 * k) and row["intrusions"] == int(0.75 * k):
                       print(
