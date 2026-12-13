@@ -20,7 +20,7 @@ jobs:
           python-version: "3.12"
       - name: Install spreadsheet reader
         run: python -m pip install openpyxl
-      - name: Inspect OSF behavioral data fields
+      - name: Inspect OSF behavioral data and scoring
         run: |
           python - <<'PY'
           import io
@@ -55,44 +55,81 @@ jobs:
                   io.BytesIO(workbook_bytes), read_only=True, data_only=True
               )
               sheet = workbook.active
-              rows = sheet.iter_rows(values_only=True)
-              headers = [str(x) if x is not None else "" for x in next(rows, ())]
-              indices = {name: i for i, name in enumerate(headers)}
-              data_rows = list(rows)
-              print(
-                  "OSF_TABLE|"
-                  f"file={name}|rows={len(data_rows)}|columns={len(headers)}"
-              )
+              iterator = sheet.iter_rows(values_only=True)
+              headers = [str(x) if x is not None else "" for x in next(iterator, ())]
+              rows = list(iterator)
+              indices = {field: i for i, field in enumerate(headers)}
+              print(f"OSF_TABLE|file={name}|rows={len(rows)}|columns={len(headers)}")
+              if "StimType" not in indices:
+                  print("OSF_SUMMARY_TABLE|headers=" + ";".join(
+                      x for x in headers if x not in ("online_ID", "MR_ID")
+                  ))
+                  continue
+              participant_fields = [x for x in ("online_ID", "MR_ID") if x in indices]
+              participant_count = len({
+                  tuple(row[indices[field]] for field in participant_fields)
+                  for row in rows
+              })
+              print(f"OSF_PARTICIPANTS|file={name}|n={participant_count}")
+              for stim in ("TARGET", "LURE", "FOIL"):
+                  subset = [row for row in rows if str(row[indices["StimType"]]).upper() == stim]
+                  valid = [
+                      row for row in subset
+                      if row[indices.get("ResponseCorrect", -1)] not in (None, -1, "-1")
+                  ]
+                  correct = [
+                      float(row[indices["ResponseCorrect"]])
+                      for row in valid
+                  ]
+                  new_values = [
+                      float(row[indices["ResponseNew"]])
+                      for row in subset
+                      if "ResponseNew" in indices and row[indices["ResponseNew"]] is not None
+                  ]
+                  print(
+                      "OSF_STIMTYPE|"
+                      f"file={name}|stim={stim}|n={len(subset)}|"
+                      f"correct_rate={sum(correct)/len(correct) if correct else float('nan'):.6f}|"
+                      f"new_rate={sum(new_values)/len(new_values) if new_values else float('nan'):.6f}"
+                  )
               for field in (
-                  "StimType", "TrialType", "Task", "rec_trial_key.keys",
-                  "ResponseCorrect", "ResponseNew",
                   "DIST_Enc1_to_Rec_BIN", "DIST_Enc2_to_Rec_BIN",
                   "RATING_Enc1_to_Rec_BIN", "RATING_Enc2_to_Rec_BIN",
               ):
-                  if field not in indices:
+                  if field not in indices or "ResponseNew" not in indices:
                       continue
-                  counts = Counter(
-                      str(row[indices[field]]) if row[indices[field]] is not None else "<missing>"
-                      for row in data_rows
+                  levels = sorted({
+                      str(row[indices[field]]) for row in rows
+                      if row[indices[field]] is not None
+                  })
+                  for level in levels:
+                      subset = [
+                          row for row in rows
+                          if str(row[indices[field]]) == level
+                          and row[indices["ResponseNew"]] is not None
+                      ]
+                      if not subset:
+                          continue
+                      new_rate = sum(float(row[indices["ResponseNew"]]) for row in subset) / len(subset)
+                      print(
+                          "OSF_BIN|"
+                          f"file={name}|field={field}|level={level}|"
+                          f"n={len(subset)}|new_rate={new_rate:.6f}"
+                      )
+              if "rec_trial_key.keys" in indices and "ResponseNew" in indices:
+                  compared = [
+                      row for row in rows
+                      if row[indices["rec_trial_key.keys"]] is not None
+                      and row[indices["ResponseNew"]] is not None
+                  ]
+                  agreement = sum(
+                      int((str(row[indices["rec_trial_key.keys"]]).lower() == "c")
+                          == bool(float(row[indices["ResponseNew"]])))
+                      for row in compared
                   )
                   print(
-                      "OSF_FIELD|"
-                      f"file={name}|field={field}|"
-                      f"values={';'.join(f'{k}:{v}' for k,v in sorted(counts.items()))}"
-                  )
-              if "StimType" in indices and "rec_trial_key.keys" in indices:
-                  expected = {"TARGET": "f", "LURE": "j", "FOIL": "k"}
-                  compared = 0
-                  matches = 0
-                  for row in data_rows:
-                      stim = str(row[indices["StimType"]]).upper()
-                      key = str(row[indices["rec_trial_key.keys"]]).lower()
-                      if stim in expected and key not in ("none", "nan", ""):
-                          compared += 1
-                          matches += int(key == expected[stim])
-                  print(
-                      "OSF_SCORING_CHECK|"
-                      f"file={name}|compared={compared}|"
-                      f"response_key_matches_expected={matches}"
+                      "OSF_KEY_CHECK|"
+                      f"file={name}|compared={len(compared)}|"
+                      f"c_key_equals_new_agreement={agreement/len(compared) if compared else float('nan'):.6f}"
                   )
           PY
