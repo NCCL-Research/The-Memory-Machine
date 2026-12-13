@@ -1,0 +1,104 @@
+name: Probe stimulus-image coverage
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/probe-stimuli-match.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install spreadsheet reader
+        run: python -m pip install openpyxl
+      - name: Compare OSF stimulus references with public stimulus repository
+        run: |
+          python - <<'PY'
+          import io
+          import json
+          import urllib.request
+          from pathlib import PurePosixPath
+          from openpyxl import load_workbook
+
+          def get_json(url):
+              req = urllib.request.Request(
+                  url, headers={"User-Agent": "The-Memory-Machine-MM06/1.0"}
+              )
+              with urllib.request.urlopen(req, timeout=60) as response:
+                  return json.loads(response.read().decode("utf-8"))
+
+          osf = get_json(
+              "https://api.osf.io/v2/nodes/q9wks/files/osfstorage/"
+              "?view_only=93849d7075374aad8dfce5b6c69e4e8a"
+          )
+          wanted = {
+              "miniTRK_APS_Trial-by-Trial_OBJ.xlsx",
+              "miniTRK_APS_Trial-by-Trial_LOC.xlsx",
+          }
+          workbooks = {}
+          for item in osf.get("data", []):
+              name = item.get("attributes", {}).get("name", "")
+              if name not in wanted:
+                  continue
+              req = urllib.request.Request(
+                  item["links"]["download"],
+                  headers={"User-Agent": "The-Memory-Machine-MM06/1.0"},
+              )
+              with urllib.request.urlopen(req, timeout=120) as response:
+                  workbooks[name] = load_workbook(
+                      io.BytesIO(response.read()), read_only=True, data_only=True
+                  ).active
+
+          tree = get_json(
+              "https://api.github.com/repos/zs-nemecz/terkepesz/git/trees/master?recursive=1"
+          )["tree"]
+          image_names = {
+              PurePosixPath(item["path"]).name.casefold()
+              for item in tree
+              if item.get("type") == "blob"
+              and item["path"].startswith("html/resources/stimuli/")
+              and item["path"].lower().endswith((".jpg", ".jpeg", ".png"))
+          }
+          fields = ("CurrentImage", "EncodingImage", "TripletMemberA",
+                    "TripletMemberB", "TripletMemberC")
+          referenced = set()
+          field_counts = {field: set() for field in fields}
+          for name, sheet in workbooks.items():
+              rows = sheet.iter_rows(values_only=True)
+              headers = [str(x).strip() if x is not None else "" for x in next(rows, ())]
+              indexes = {field: headers.index(field) for field in fields if field in headers}
+              for row in rows:
+                  for field, index in indexes.items():
+                      value = row[index]
+                      if value is None:
+                          continue
+                      basename = PurePosixPath(str(value).replace("\\", "/")).name.casefold()
+                      if basename:
+                          field_counts[field].add(basename)
+                          referenced.add(basename)
+          matched = referenced & image_names
+          print(
+              "MM06_STIMULUS_MATCH|"
+              f"repo_images={len(image_names)}|"
+              f"unique_referenced={len(referenced)}|"
+              f"matched={len(matched)}|"
+              f"unmatched={len(referenced-matched)}"
+          )
+          for field, names in field_counts.items():
+              if names:
+                  print(
+                      "MM06_FIELD_MATCH|"
+                      f"field={field}|referenced={len(names)}|"
+                      f"matched={len(names & image_names)}|"
+                      f"unmatched={len(names-image_names)}"
+                  )
+          PY
