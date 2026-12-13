@@ -110,6 +110,19 @@ def run_mm03_experiment(
             for name, encoder in encoder_map.items()
         }
         block_start = len(trial_rows)
+        # Generate each raw cue once, then reuse it across every encoder/load.
+        cue_records = []
+        for target_index in range(n_targets):
+            target = patterns[target_index]
+            for d in ds:
+                for i in ins:
+                    cue, removed, inserted = make_exact_corrupted_cue(
+                        target, omissions=d, intrusions=i, rng=cue_rng
+                    )
+                    cue_records.append(
+                        (target_index, target, d, i, cue, removed, inserted)
+                    )
+
         for name in ENCODER_NAMES:
             encoder = encoder_map[name]
             encoded_bank = encoded_banks[name]
@@ -125,77 +138,74 @@ def run_mm03_experiment(
                     "synapse_density": float(weights.mean()),
                     "mean_stored_active_count": float(bank.sum(axis=1).mean()),
                 })
-                for target_index in range(n_targets):
-                    target = patterns[target_index]
+                for (
+                    target_index, target, d, i, cue, removed, inserted
+                ) in cue_records:
                     encoded_target = encoded_bank[target_index]
-                    for d in ds:
-                        for i in ins:
-                            cue, removed, inserted = make_exact_corrupted_cue(
-                                target, omissions=d, intrusions=i, rng=cue_rng
-                            )
-                            encoded_cue = encoder.transform(cue)
-                            scores = memory.activation_scores(encoded_cue)
-                            cue_active = int(encoded_cue.sum())
-                            for fraction in fractions:
-                                threshold = max(1, int(np.ceil(fraction * cue_active)))
-                                reconstructed = scores >= threshold
-                                tp = int(np.count_nonzero(reconstructed & encoded_target))
-                                fp = int(np.count_nonzero(reconstructed & ~encoded_target))
-                                fn = int(np.count_nonzero(~reconstructed & encoded_target))
-                                output_active = int(reconstructed.sum())
-                                precision = tp / (tp + fp) if tp + fp else 0.0
-                                recall = tp / (tp + fn) if tp + fn else 0.0
-                                f1 = (
-                                    2 * precision * recall / (precision + recall)
-                                    if precision + recall else 0.0
-                                )
-                                union = tp + fp + fn
-                                jaccard = tp / union if union else 1.0
-                                distances = np.count_nonzero(
-                                    encoded_bank[:load] != reconstructed, axis=1
-                                )
-                                target_distance = int(distances[target_index])
-                                distractor_distances = np.delete(distances, target_index)
-                                nearest_distractor = int(distractor_distances.min())
-                                minimum = int(distances.min())
-                                min_count = int(np.count_nonzero(distances == minimum))
-                                target_is_min = target_distance == minimum
-                                trial_rows.append({
-                                    "seed_block": block,
-                                    "target_id": f"b{block:03d}_t{target_index:03d}",
-                                    "target_index": target_index,
-                                    "encoder": name,
-                                    "bank_size": load,
-                                    "omissions": d,
-                                    "intrusions": i,
-                                    "threshold_fraction": fraction,
-                                    "threshold": threshold,
-                                    "cue_active_count": cue_active,
-                                    "output_active_count": output_active,
-                                    "tp": tp,
-                                    "fp": fp,
-                                    "fn": fn,
-                                    "precision": precision,
-                                    "recall": recall,
-                                    "f1": f1,
-                                    "jaccard": jaccard,
-                                    "normalized_hamming": float(
-                                        np.count_nonzero(reconstructed != encoded_target)
-                                        / n_features
-                                    ),
-                                    "exact_reconstruction": int(
-                                        np.array_equal(reconstructed, encoded_target)
-                                    ),
-                                    "target_distance": target_distance,
-                                    "nearest_distractor_distance": nearest_distractor,
-                                    "nearest_distractor_margin": nearest_distractor - target_distance,
-                                    "unique_correct": int(target_is_min and min_count == 1),
-                                    "tie_aware_target_hit": int(target_is_min),
-                                    "ambiguous_minimum": int(min_count > 1),
-                                    "minimum_tie_count": min_count,
-                                    "removed_indices": ";".join(map(str, removed)),
-                                    "inserted_indices": ";".join(map(str, inserted)),
-                                })
+                    encoded_cue = encoder.transform(cue)
+                    scores = memory.activation_scores(encoded_cue)
+                    cue_active = int(encoded_cue.sum())
+                    distances_to_bank = None
+                    for fraction in fractions:
+                        threshold = max(1, int(np.ceil(fraction * cue_active)))
+                        reconstructed = scores >= threshold
+                        tp = int(np.count_nonzero(reconstructed & encoded_target))
+                        fp = int(np.count_nonzero(reconstructed & ~encoded_target))
+                        fn = int(np.count_nonzero(~reconstructed & encoded_target))
+                        output_active = int(reconstructed.sum())
+                        precision = tp / (tp + fp) if tp + fp else 0.0
+                        recall = tp / (tp + fn) if tp + fn else 0.0
+                        f1 = (
+                            2 * precision * recall / (precision + recall)
+                            if precision + recall else 0.0
+                        )
+                        union = tp + fp + fn
+                        jaccard = tp / union if union else 1.0
+                        distances = np.count_nonzero(
+                            encoded_bank[:load] != reconstructed, axis=1
+                        )
+                        target_distance = int(distances[target_index])
+                        distractor_distances = np.delete(distances, target_index)
+                        nearest_distractor = int(distractor_distances.min())
+                        minimum = int(distances.min())
+                        min_count = int(np.count_nonzero(distances == minimum))
+                        target_is_min = target_distance == minimum
+                        trial_rows.append({
+                            "seed_block": block,
+                            "target_id": f"b{block:03d}_t{target_index:03d}",
+                            "target_index": target_index,
+                            "encoder": name,
+                            "bank_size": load,
+                            "omissions": d,
+                            "intrusions": i,
+                            "threshold_fraction": fraction,
+                            "threshold": threshold,
+                            "cue_active_count": cue_active,
+                            "output_active_count": output_active,
+                            "tp": tp,
+                            "fp": fp,
+                            "fn": fn,
+                            "precision": precision,
+                            "recall": recall,
+                            "f1": f1,
+                            "jaccard": jaccard,
+                            "normalized_hamming": float(
+                                np.count_nonzero(reconstructed != encoded_target)
+                                / n_features
+                            ),
+                            "exact_reconstruction": int(
+                                np.array_equal(reconstructed, encoded_target)
+                            ),
+                            "target_distance": target_distance,
+                            "nearest_distractor_distance": nearest_distractor,
+                            "nearest_distractor_margin": nearest_distractor - target_distance,
+                            "unique_correct": int(target_is_min and min_count == 1),
+                            "tie_aware_target_hit": int(target_is_min),
+                            "ambiguous_minimum": int(min_count > 1),
+                            "minimum_tie_count": min_count,
+                            "removed_indices": ";".join(map(str, removed)),
+                            "inserted_indices": ";".join(map(str, inserted)),
+                        })
         block_rows.append({
             "seed_block": block,
             "bank_seed": bank_seed,
