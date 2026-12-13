@@ -18,6 +18,8 @@ def test_mm02_analysis_uses_seed_blocks_and_returns_paired_contrasts():
     analysis = summarize_mm02_results(result, bootstrap_seed=5, n_bootstrap=200)
     assert len(analysis["cell_summaries"]) == 4 * 2 * 2 * 2
     assert analysis["block_summaries"]
+    assert len(analysis["overall_summaries"]) == 4 * 2
+    assert len(analysis["overall_block_summaries"]) == 4 * 2 * 3 * 6
     assert analysis["contrasts"]
     assert all(row["n_seed_blocks"] == 3 for row in analysis["cell_summaries"])
     assert all(row["n_seed_blocks"] == 3 for row in analysis["contrasts"])
