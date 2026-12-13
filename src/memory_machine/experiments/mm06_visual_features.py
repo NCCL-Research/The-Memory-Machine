@@ -347,7 +347,7 @@ def run_mm06(
             })
 
     enriched_rows = []
-    pair_values: dict[tuple[str, str, str], list[tuple[float, float]]] = defaultdict(list)
+    pair_values: dict[tuple[str, str, str], list[dict[str, float]]] = defaultdict(list)
     for row in trial_rows:
         current = image_features[row["current"]]
         image_a = image_features[row["image_a"]]
@@ -374,52 +374,24 @@ def run_mm06(
         enriched_rows.append(enriched)
 
         if row["stim_type"] == "LURE":
-            pair_values[("Enc1", row["current"], row["image_a"])].append(
-                (row["rating1"], pair_a["pixel"])
-            )
-            pair_values[("Enc2", row["current"], row["image_b"])].append(
-                (row["rating2"], pair_b["pixel"])
-            )
+            pair_values[("Enc1", row["current"], row["image_a"])].append({
+                "rating": row["rating1"], **pair_a
+            })
+            pair_values[("Enc2", row["current"], row["image_b"])].append({
+                "rating": row["rating2"], **pair_b
+            })
 
     correlation_rows = []
     for encoder_label in ("Enc1", "Enc2"):
         for feature in RAW_FEATURE_NAMES:
-            pair_map: dict[tuple[str, str], list[tuple[float, float]]] = defaultdict(list)
-            for (label, current, encoded_name), values in pair_values.items():
-                if label != encoder_label:
-                    continue
-                # Recompute the requested feature for the unique pair below.
-                pair_map[(current, encoded_name)].extend(values)
             ratings = []
             distances = []
-            for values in pair_map.values():
-                ratings.append(float(np.mean([x[0] for x in values])))
-                if feature == "pixel":
-                    distances.append(float(np.mean([x[1] for x in values])))
-                else:
-                    # Retrieve the corresponding feature distance from a unique pair.
-                    pair = next(
-                        (
-                            (row["current"], row["image_a"] if encoder_label == "Enc1" else row["image_b"])
-                            for row in enriched_rows
-                            if (row["current"], row["image_a"] if encoder_label == "Enc1" else row["image_b"])
-                            in pair_map
-                        ),
-                        None,
-                    )
-                    # Use a direct pair lookup to avoid depending on trial order.
-                    distances = []
-                    for (current_name, encoded_name), vals in pair_map.items():
-                        sample = next(
-                            row for row in enriched_rows
-                            if row["current"] == current_name
-                            and (row["image_a"] if encoder_label == "Enc1" else row["image_b"]) == encoded_name
-                        )
-                        distances.append(float(np.mean([
-                            sample[f"{feature}_d1" if encoder_label == "Enc1" else f"{feature}_d2"]
-                        ])))
-                    break
-            if len(ratings) >= 3 and len(distances) == len(ratings):
+            for (label, current_name, encoded_name), values in pair_values.items():
+                if label != encoder_label:
+                    continue
+                ratings.append(float(np.mean([item["rating"] for item in values])))
+                distances.append(float(np.mean([item[feature] for item in values])))
+            if len(ratings) >= 3:
                 pearson = pearsonr(ratings, distances)
                 spearman = spearmanr(ratings, distances)
                 correlation_rows.append({
