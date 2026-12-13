@@ -65,7 +65,7 @@ def test_mm02_small_run_has_expected_rows_and_fixed_targets():
     assert len(result["trials"]) == 2 * 2 * 2 * 2 * 2 * 4
     assert len(result["collisions"]) == 2 * 4 * 2
     assert len(result["blocks"]) == 2
-    assert result["metadata"][0]["expected_trial_count"] == 64
+    assert result["metadata"][0]["expected_trial_count"] == 128
     for block in (0, 1):
         rows = [r for r in result["trials"] if r["seed_block"] == block]
         for target in (0, 1):
