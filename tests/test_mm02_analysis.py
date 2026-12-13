@@ -35,12 +35,12 @@ def test_mm02_analysis_marks_no_distractor_margin_as_missing():
     result = run_mm02_experiment(
         n_blocks=2,
         base_seed=78,
-        bank_sizes=(2,),
+        bank_sizes=(1,),
         omissions=(0,),
         intrusions=(0,),
         n_features=12,
         n_active=3,
-        n_targets=2,
+        n_targets=1,
     )
     analysis = summarize_mm02_results(result, n_bootstrap=100)
     row = analysis["cell_summaries"][0]
