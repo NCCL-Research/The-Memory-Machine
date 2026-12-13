@@ -20,12 +20,13 @@ jobs:
           python-version: "3.12"
       - name: Install spreadsheet reader
         run: python -m pip install openpyxl
-      - name: Inspect OSF behavioral workbook structure
+      - name: Inspect OSF behavioral data fields
         run: |
           python - <<'PY'
           import io
           import json
           import urllib.request
+          from collections import Counter
           from openpyxl import load_workbook
 
           url = "https://api.osf.io/v2/nodes/q9wks/files/osfstorage/?view_only=93849d7075374aad8dfce5b6c69e4e8a"
@@ -38,6 +39,7 @@ jobs:
           )
           with urllib.request.urlopen(request, timeout=60) as response:
               payload = json.loads(response.read().decode("utf-8"))
+
           for item in payload.get("data", []):
               name = item.get("attributes", {}).get("name", "")
               download_url = item.get("links", {}).get("download")
@@ -52,13 +54,45 @@ jobs:
               workbook = load_workbook(
                   io.BytesIO(workbook_bytes), read_only=True, data_only=True
               )
-              for sheet in workbook.worksheets:
-                  iterator = sheet.iter_rows(values_only=True)
-                  header = next(iterator, ())
+              sheet = workbook.active
+              rows = sheet.iter_rows(values_only=True)
+              headers = [str(x) if x is not None else "" for x in next(rows, ())]
+              indices = {name: i for i, name in enumerate(headers)}
+              data_rows = list(rows)
+              print(
+                  "OSF_TABLE|"
+                  f"file={name}|rows={len(data_rows)}|columns={len(headers)}"
+              )
+              for field in (
+                  "StimType", "TrialType", "Task", "rec_trial_key.keys",
+                  "ResponseCorrect", "ResponseNew",
+                  "DIST_Enc1_to_Rec_BIN", "DIST_Enc2_to_Rec_BIN",
+                  "RATING_Enc1_to_Rec_BIN", "RATING_Enc2_to_Rec_BIN",
+              ):
+                  if field not in indices:
+                      continue
+                  counts = Counter(
+                      str(row[indices[field]]) if row[indices[field]] is not None else "<missing>"
+                      for row in data_rows
+                  )
                   print(
-                      "OSF_WORKBOOK|"
-                      f"file={name}|sheet={sheet.title}|"
-                      f"rows={sheet.max_row}|columns={sheet.max_column}|"
-                      f"headers={';'.join(str(x) for x in header if x is not None)}"
+                      "OSF_FIELD|"
+                      f"file={name}|field={field}|"
+                      f"values={';'.join(f'{k}:{v}' for k,v in sorted(counts.items()))}"
+                  )
+              if "StimType" in indices and "rec_trial_key.keys" in indices:
+                  expected = {"TARGET": "f", "LURE": "j", "FOIL": "k"}
+                  compared = 0
+                  matches = 0
+                  for row in data_rows:
+                      stim = str(row[indices["StimType"]]).upper()
+                      key = str(row[indices["rec_trial_key.keys"]]).lower()
+                      if stim in expected and key not in ("none", "nan", ""):
+                          compared += 1
+                          matches += int(key == expected[stim])
+                  print(
+                      "OSF_SCORING_CHECK|"
+                      f"file={name}|compared={compared}|"
+                      f"response_key_matches_expected={matches}"
                   )
           PY
