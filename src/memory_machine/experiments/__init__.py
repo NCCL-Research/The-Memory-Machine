@@ -8,6 +8,7 @@ from memory_machine.experiments.mm03 import run_mm03_experiment
 from memory_machine.experiments.mm03_analysis import summarize_mm03_results
 from memory_machine.experiments.mm03b import run_mm03b_experiment
 from memory_machine.experiments.mm03b_calibration import calibrate_mm03b_thresholds
+from memory_machine.experiments.mm05_pattern_separation import run_mm05
 from memory_machine.experiments.mm01_analysis import (
     analyze_mm01_by_realized_overlap,
     write_mm01_overlap_analysis,
@@ -22,6 +23,7 @@ __all__ = [
     "run_mm03_experiment",
     "run_mm03b_experiment",
     "calibrate_mm03b_thresholds",
+    "run_mm05",
     "summarize_mm03_results",
     "summarize_mm02_results",
     "write_mm01_overlap_analysis",
