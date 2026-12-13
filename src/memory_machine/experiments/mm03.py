@@ -20,6 +20,9 @@ from memory_machine.experiments.mm02 import (
 from memory_machine.experiments.mm02b import _make_controlled_bank
 
 DEFAULT_THRESHOLD_FRACTIONS = (0.5, 0.75, 1.0, 1.25)
+_POPCOUNT = np.unpackbits(
+    np.arange(256, dtype=np.uint8)[:, None], axis=1
+).sum(axis=1).astype(np.uint8)
 
 
 def _write_rows(path: Path, rows: list[dict]) -> None:
@@ -128,6 +131,7 @@ def run_mm03_experiment(
             encoded_bank = encoded_banks[name]
             for load in sizes:
                 bank = encoded_bank[:load]
+                packed_bank = np.packbits(bank, axis=1)
                 memory = WillshawAssociativeMemory(n_features=n_features).fit(bank)
                 weights = memory.weights
                 network_rows.append({
@@ -145,9 +149,10 @@ def run_mm03_experiment(
                     encoded_cue = encoder.transform(cue)
                     scores = memory.activation_scores(encoded_cue)
                     cue_active = int(encoded_cue.sum())
-                    baseline_distances = np.count_nonzero(
-                        encoded_bank[:load] != encoded_cue, axis=1
-                    )
+                    packed_cue = np.packbits(encoded_cue)
+                    baseline_distances = _POPCOUNT[
+                        np.bitwise_xor(packed_bank, packed_cue[None, :])
+                    ].sum(axis=1, dtype=np.int64)
                     baseline_target_distance = int(baseline_distances[target_index])
                     baseline_minimum = int(baseline_distances.min())
                     baseline_tie_count = int(
@@ -173,9 +178,10 @@ def run_mm03_experiment(
                         )
                         union = tp + fp + fn
                         jaccard = tp / union if union else 1.0
-                        distances = np.count_nonzero(
-                            encoded_bank[:load] != reconstructed, axis=1
-                        )
+                        packed_output = np.packbits(reconstructed)
+                        distances = _POPCOUNT[
+                            np.bitwise_xor(packed_bank, packed_output[None, :])
+                        ].sum(axis=1, dtype=np.int64)
                         target_distance = int(distances[target_index])
                         distractor_distances = np.delete(distances, target_index)
                         nearest_distractor = int(distractor_distances.min())
