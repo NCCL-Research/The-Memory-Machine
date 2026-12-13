@@ -200,10 +200,34 @@ def summarize_mm02_results(
                                       "encoder": encoder, "bank_size": load,
                                       "omissions": d, "intrusions": i},
                             ))
+    overall_groups: dict[tuple[str, int], dict[int, dict[str, list[float]]]] = {}
+    for row in trials:
+        key = (row["encoder"], int(row["bank_size"]))
+        block = int(row["seed_block"])
+        bucket = overall_groups.setdefault(
+            key, {}
+        ).setdefault(block, {metric: [] for metric in METRICS})
+        for metric in METRICS:
+            value = row.get(metric)
+            if value is not None:
+                bucket[metric].append(float(value))
+    overall_summaries: list[dict] = []
+    overall_block_summaries: list[dict] = []
+    for key in sorted(overall_groups):
+        values = overall_groups[key]
+        summary, blocks = _summarize_group(
+            values, rng=rng, n_bootstrap=n_bootstrap,
+            keys={"encoder": key[0], "bank_size": key[1], "scope": "all_cue_conditions"},
+        )
+        overall_summaries.append(summary)
+        overall_block_summaries.extend(blocks)
+
     output = {
         "cell_summaries": cell_summaries,
         "block_summaries": block_summaries,
         "contrasts": contrasts,
+        "overall_summaries": overall_summaries,
+        "overall_block_summaries": overall_block_summaries,
     }
     if output_dir is not None:
         directory = Path(output_dir)
