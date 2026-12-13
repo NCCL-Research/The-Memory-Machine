@@ -9,6 +9,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import json
+from math import comb
 from pathlib import Path
 from typing import Iterable
 
@@ -102,6 +103,8 @@ def _validate_design(
         raise ValueError("omission and intrusion levels must be non-empty and non-negative")
     if max(ds) > n_active or max(ins) > n_features - n_active:
         raise ValueError("cue corruption exceeds available active/inactive features")
+    if sizes[-1] > comb(n_features, n_active):
+        raise ValueError("largest bank exceeds the number of distinct fixed-sparsity patterns")
     return sizes, ds, ins
 
 
