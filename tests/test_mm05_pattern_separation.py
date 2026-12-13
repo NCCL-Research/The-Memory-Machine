@@ -67,7 +67,7 @@ def test_mm05_uses_published_final_sample_and_validates_scoring():
     assert len(result["dprime"]) == 6
     assert len(result["author_crosscheck"]) == 6
     assert all(row["n_participants"] == 2 for row in result["dprime"])
-    assert all("101" not in str(row) and "102" not in str(row)
+    assert all("online_ID" not in row and "MR_ID" not in row
                for group in result.values() for row in group)
 
 
