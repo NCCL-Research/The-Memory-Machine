@@ -1,0 +1,43 @@
+name: Run MM-06 Visual Stimulus and Encoder Comparison
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "src/memory_machine/experiments/mm06_visual_features.py"
+      - ".github/workflows/run-mm06-visual-features.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  mm06:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install analysis dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install . openpyxl pillow scikit-image scikit-learn scipy
+      - name: Run MM-06 visual feature and encoder analysis
+        run: |
+          python -m memory_machine.experiments.mm06_visual_features \
+            --cache-dir external/mm06 \
+            --output-dir artifacts/mm06 \
+            --seed-blocks 30 \
+            --bootstrap 10000
+      - name: Upload aggregate MM-06 results only
+        uses: actions/upload-artifact@v4
+        with:
+          name: mm06-visual-encoder-results-${{ github.sha }}
+          path: artifacts/mm06/
+          if-no-files-found: error
+          retention-days: 90
