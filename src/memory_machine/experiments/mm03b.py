@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import csv
+from math import comb
 from pathlib import Path
 from typing import Iterable
 
@@ -66,10 +67,12 @@ def run_mm03b_experiment(
         raise ValueError("bank sizes must start at n_targets, be divisible by it, and <= 128")
     if not ks or tuple(sorted(set(ks))) != ks or any(not 1 <= k < n_features for k in ks):
         raise ValueError("sparsities must be unique, increasing, and in [1, n_features - 1]")
-    if not corruption or any(not 0 <= x <= 1 for x in corruption):
-        raise ValueError("corruption fractions must be in [0, 1]")
+    if not corruption or tuple(sorted(set(corruption))) != corruption or any(not 0 <= x <= 1 for x in corruption):
+        raise ValueError("corruption fractions must be unique, increasing, and in [0, 1]")
     if not thresholds or tuple(sorted(set(thresholds))) != thresholds or any(x <= 0 for x in thresholds):
         raise ValueError("threshold fractions must be positive, unique, and increasing")
+    if any(sizes[-1] > comb(n_features, k) for k in ks):
+        raise ValueError("largest bank exceeds the number of distinct patterns at a sparsity level")
     if any(_rounded_count(f, max(ks)) > n_features - max(ks) for f in corruption):
         raise ValueError("intrusion count exceeds inactive feature count")
 
