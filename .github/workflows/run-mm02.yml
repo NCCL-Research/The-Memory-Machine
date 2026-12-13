@@ -6,6 +6,7 @@ on:
     branches: [main]
     paths:
       - "src/memory_machine/experiments/mm02.py"
+      - "src/memory_machine/experiments/mm02_analysis.py"
       - "src/memory_machine/encoding/**"
       - ".github/workflows/run-mm02.yml"
 
@@ -32,8 +33,13 @@ jobs:
         run: |
           python - <<'PY'
           from memory_machine.experiments.mm02 import run_mm02_experiment
+          from memory_machine.experiments.mm02_analysis import summarize_mm02_results
 
           result = run_mm02_experiment(output_dir="artifacts/mm02")
+          analysis = summarize_mm02_results(result, output_dir="artifacts/mm02")
+          print(f"cell_summary_rows={len(analysis['cell_summaries'])}")
+          print(f"block_summary_rows={len(analysis['block_summaries'])}")
+          print(f"paired_contrast_rows={len(analysis['contrasts'])}")
           print("MM-02 complete")
           print(f"trial_rows={len(result['trials'])}")
           print(f"collision_rows={len(result['collisions'])}")
