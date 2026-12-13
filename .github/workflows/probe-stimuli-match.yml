@@ -20,13 +20,14 @@ jobs:
           python-version: "3.12"
       - name: Install spreadsheet reader
         run: python -m pip install openpyxl
-      - name: Compare OSF stimulus references with public stimulus repository
+      - name: Compare OSF stimulus references with public fractal image set
         run: |
           python - <<'PY'
           import io
           import json
           import urllib.request
           from pathlib import PurePosixPath
+          from collections import Counter
           from openpyxl import load_workbook
 
           def get_json(url):
@@ -72,11 +73,15 @@ jobs:
                     "TripletMemberB", "TripletMemberC")
           referenced = set()
           field_counts = {field: set() for field in fields}
+          relation_counts = Counter()
+          relation_by_stim = Counter()
           for name, sheet in workbooks.items():
               rows = sheet.iter_rows(values_only=True)
               headers = [str(x).strip() if x is not None else "" for x in next(rows, ())]
               indexes = {field: headers.index(field) for field in fields if field in headers}
+              stim_index = headers.index("StimType") if "StimType" in headers else None
               for row in rows:
+                  values = {}
                   for field, index in indexes.items():
                       value = row[index]
                       if value is None:
@@ -85,6 +90,22 @@ jobs:
                       if basename:
                           field_counts[field].add(basename)
                           referenced.add(basename)
+                          values[field] = basename
+                  current = values.get("CurrentImage")
+                  encoding = values.get("EncodingImage")
+                  members = [values.get(f"TripletMember{x}") for x in "ABC"]
+                  for field, member in zip(("A", "B", "C"), members):
+                      if current and member:
+                          relation_counts[f"current_eq_{field}"] += int(current == member)
+                      if encoding and member:
+                          relation_counts[f"encoding_eq_{field}"] += int(encoding == member)
+                  if current and encoding:
+                      relation_counts["current_eq_encoding"] += int(current == encoding)
+                  if stim_index is not None:
+                      stim = str(row[stim_index]).upper()
+                      if current and members:
+                          for field, member in zip(("A", "B", "C"), members):
+                              relation_by_stim[f"{stim}:current_eq_{field}"] += int(current == member)
           matched = referenced & image_names
           print(
               "MM06_STIMULUS_MATCH|"
@@ -101,4 +122,8 @@ jobs:
                       f"matched={len(names & image_names)}|"
                       f"unmatched={len(names-image_names)}"
                   )
+          for key, count in sorted(relation_counts.items()):
+              print(f"MM06_RELATION|{key}|count={count}")
+          for key, count in sorted(relation_by_stim.items()):
+              print(f"MM06_STIM_RELATION|{key}|count={count}")
           PY
