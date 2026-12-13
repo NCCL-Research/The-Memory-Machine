@@ -441,8 +441,8 @@ def run_mm06(
             for row in trial_rows
         ),
         "current_image_equals_triplet_C_lures": sum(
-            row["stim_type"] == "LURE"
-            and row["current"] == _basename(row.get("TripletMemberC"))
+            str(row.get("StimType", "")).strip().upper() == "LURE"
+            and _basename(row.get("CurrentImage")) == _basename(row.get("TripletMemberC"))
             for row in object_rows
             if _normalise_id(row.get("online_ID")) in included
         ),
