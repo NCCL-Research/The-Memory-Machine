@@ -145,7 +145,19 @@ def run_mm03_experiment(
                     encoded_cue = encoder.transform(cue)
                     scores = memory.activation_scores(encoded_cue)
                     cue_active = int(encoded_cue.sum())
-                    distances_to_bank = None
+                    baseline_distances = np.count_nonzero(
+                        encoded_bank[:load] != encoded_cue, axis=1
+                    )
+                    baseline_target_distance = int(baseline_distances[target_index])
+                    baseline_minimum = int(baseline_distances.min())
+                    baseline_tie_count = int(
+                        np.count_nonzero(baseline_distances == baseline_minimum)
+                    )
+                    baseline_target_is_min = baseline_target_distance == baseline_minimum
+                    baseline_distractors = np.delete(
+                        baseline_distances, target_index
+                    )
+                    baseline_nearest_distractor = int(baseline_distractors.min())
                     for fraction in fractions:
                         threshold = max(1, int(np.ceil(fraction * cue_active)))
                         reconstructed = scores >= threshold
@@ -197,6 +209,14 @@ def run_mm03_experiment(
                                 np.array_equal(reconstructed, encoded_target)
                             ),
                             "target_distance": target_distance,
+                            "baseline_target_distance": baseline_target_distance,
+                            "baseline_unique_correct": int(
+                                baseline_target_is_min and baseline_tie_count == 1
+                            ),
+                            "baseline_tie_aware_target_hit": int(baseline_target_is_min),
+                            "baseline_nearest_distractor_margin": (
+                                baseline_nearest_distractor - baseline_target_distance
+                            ),
                             "nearest_distractor_distance": nearest_distractor,
                             "nearest_distractor_margin": nearest_distractor - target_distance,
                             "unique_correct": int(target_is_min and min_count == 1),
