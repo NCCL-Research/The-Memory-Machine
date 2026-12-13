@@ -1,0 +1,49 @@
+name: Run MM-02
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "src/memory_machine/experiments/mm02.py"
+      - "src/memory_machine/encoding/**"
+      - ".github/workflows/run-mm02.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  mm02:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      GITHUB_HEAD_SHA: ${{ github.sha }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install package
+        run: python -m pip install --upgrade pip && python -m pip install .
+      - name: Run full MM-02 experiment
+        run: |
+          python - <<'PY'
+          from memory_machine.experiments.mm02 import run_mm02_experiment
+
+          result = run_mm02_experiment(output_dir="artifacts/mm02")
+          print("MM-02 complete")
+          print(f"trial_rows={len(result['trials'])}")
+          print(f"collision_rows={len(result['collisions'])}")
+          print(f"block_rows={len(result['blocks'])}")
+          print(f"metadata={result['metadata'][0]}")
+          PY
+      - name: Upload MM-02 raw results
+        uses: actions/upload-artifact@v4
+        with:
+          name: mm02-results-${{ github.sha }}
+          path: artifacts/mm02/
+          if-no-files-found: error
+          retention-days: 90
