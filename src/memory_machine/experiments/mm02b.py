@@ -139,6 +139,8 @@ def run_mm02b_experiment(
     and 8 shared active features. The target probes and cues are paired across
     all encoders and nested bank sizes.
     """
+    if n_targets < 2:
+        raise ValueError("MM-02B requires at least two target patterns")
     sizes, ds, ins = _validate_design(
         n_blocks, base_seed, bank_sizes, omissions, intrusions,
         n_features, n_active, n_targets,
