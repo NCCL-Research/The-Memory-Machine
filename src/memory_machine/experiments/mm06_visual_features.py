@@ -328,9 +328,16 @@ def run_mm06(
         name: image_features[name]["patch_code"]
         for name in filenames
     }
+    sorted_filenames = sorted(filenames)
+    hog_matrix = np.stack([
+        np.asarray(image_features[name]["hog"], dtype=np.float64)
+        for name in sorted_filenames
+    ])
+    filename_indices = {name: index for index, name in enumerate(sorted_filenames)}
 
-    encoded: dict[str, list[dict[str, np.ndarray]]] = {
-        name: [] for name in ENCODER_NAMES
+    encoded: dict[str, dict[str, list[dict[str, np.ndarray]]]] = {
+        family: {name: [] for name in ENCODER_NAMES}
+        for family in ("patch", "hog_sparse")
     }
     for block in range(n_seed_blocks):
         encoder_set = build_mm01_encoders(seed=base_seed + block)
@@ -340,11 +347,27 @@ def run_mm06(
             "kwta": encoder_set.kwta,
             "random_hash": encoder_set.random_hash,
         }
-        for encoder_name, encoder in encoder_map.items():
-            encoded[encoder_name].append({
-                image_name: encoder.transform(pattern)
-                for image_name, pattern in input_patterns.items()
-            })
+        projection_rng = np.random.default_rng(base_seed + 10_000 + block)
+        projection = projection_rng.normal(
+            loc=0.0,
+            scale=1.0 / np.sqrt(hog_matrix.shape[1]),
+            size=(hog_matrix.shape[1], 128),
+        )
+        hog_scores = hog_matrix @ projection
+        hog_input_patterns = {
+            name: _top_k_binary(hog_scores[filename_indices[name]], k=16)
+            for name in sorted_filenames
+        }
+        pattern_families = {
+            "patch": input_patterns,
+            "hog_sparse": hog_input_patterns,
+        }
+        for family, patterns in pattern_families.items():
+            for encoder_name, encoder in encoder_map.items():
+                encoded[family][encoder_name].append({
+                    image_name: encoder.transform(pattern)
+                    for image_name, pattern in patterns.items()
+                })
 
     enriched_rows = []
     pair_values: dict[tuple[str, str, str], list[dict[str, float]]] = defaultdict(list)
@@ -358,19 +381,22 @@ def run_mm06(
         for feature in RAW_FEATURE_NAMES:
             enriched[f"{feature}_d1"] = pair_a[feature]
             enriched[f"{feature}_d2"] = pair_b[feature]
-        for encoder_name in ENCODER_NAMES:
-            d1_values = []
-            d2_values = []
-            for block in range(n_seed_blocks):
-                representations = encoded[encoder_name][block]
-                current_code = representations[row["current"]]
-                a_code = representations[row["image_a"]]
-                b_code = representations[row["image_b"]]
-                d1_values.append(float(np.mean(current_code != a_code)))
-                d2_values.append(float(np.mean(current_code != b_code)))
-            enriched[f"{encoder_name}_d1"] = float(np.mean(d1_values))
-            enriched[f"{encoder_name}_d2"] = float(np.mean(d2_values))
-            enriched[f"{encoder_name}_min"] = float(np.mean(np.minimum(d1_values, d2_values)))
+        for family in ("patch", "hog_sparse"):
+            for encoder_name in ENCODER_NAMES:
+                d1_values = []
+                d2_values = []
+                for block in range(n_seed_blocks):
+                    representations = encoded[family][encoder_name][block]
+                    current_code = representations[row["current"]]
+                    a_code = representations[row["image_a"]]
+                    b_code = representations[row["image_b"]]
+                    d1_values.append(float(np.mean(current_code != a_code)))
+                    d2_values.append(float(np.mean(current_code != b_code)))
+                enriched[f"{family}_{encoder_name}_d1"] = float(np.mean(d1_values))
+                enriched[f"{family}_{encoder_name}_d2"] = float(np.mean(d2_values))
+                enriched[f"{family}_{encoder_name}_min"] = float(
+                    np.mean(np.minimum(d1_values, d2_values))
+                )
         enriched_rows.append(enriched)
 
         if row["stim_type"] == "LURE":
@@ -410,12 +436,30 @@ def run_mm06(
         "color_histogram": ("histogram_d1", "histogram_d2"),
         "structural_similarity": ("ssim_d1", "ssim_d2"),
         "hog_features": ("hog_d1", "hog_d2"),
-        "mm01_identity": ("identity_d1", "identity_d2"),
-        "mm01_gaussian_threshold": ("gaussian_threshold_d1", "gaussian_threshold_d2"),
-        "mm01_kwta": ("kwta_d1", "kwta_d2"),
-        "mm01_random_hash": ("random_hash_d1", "random_hash_d2"),
-        "mm01_kwta_plus_ratings": (
-            "kwta_d1", "kwta_d2", "rating1", "rating2"
+        "mm01_patch_identity": (
+            "patch_identity_d1", "patch_identity_d2"
+        ),
+        "mm01_patch_gaussian_threshold": (
+            "patch_gaussian_threshold_d1", "patch_gaussian_threshold_d2"
+        ),
+        "mm01_patch_kwta": ("patch_kwta_d1", "patch_kwta_d2"),
+        "mm01_patch_random_hash": (
+            "patch_random_hash_d1", "patch_random_hash_d2"
+        ),
+        "mm01_hog_sparse_identity": (
+            "hog_sparse_identity_d1", "hog_sparse_identity_d2"
+        ),
+        "mm01_hog_sparse_gaussian_threshold": (
+            "hog_sparse_gaussian_threshold_d1", "hog_sparse_gaussian_threshold_d2"
+        ),
+        "mm01_hog_sparse_kwta": (
+            "hog_sparse_kwta_d1", "hog_sparse_kwta_d2"
+        ),
+        "mm01_hog_sparse_random_hash": (
+            "hog_sparse_random_hash_d1", "hog_sparse_random_hash_d2"
+        ),
+        "mm01_hog_sparse_kwta_plus_ratings": (
+            "hog_sparse_kwta_d1", "hog_sparse_kwta_d2", "rating1", "rating2"
         ),
     }
     cv_rows = _group_cv(
@@ -450,9 +494,9 @@ def run_mm06(
     }]
     metadata = [{
         "analysis": "MM-06 visual feature and MM-01 encoder comparison",
-        "visual_input": "grayscale 16x8 patch means; top 16 of 128 patches active",
+        "visual_input": "grayscale 16x8 patch means and HOG random projection; top 16 of 128 inputs active",
         "visual_baselines": "pixel correlation, RGB histogram cosine, SSIM, HOG cosine",
-        "memory_encoders": "MM-01 identity, Gaussian threshold, k-WTA, random hash",
+        "memory_encoders": "MM-01 identity, Gaussian threshold, k-WTA, random hash applied to patch and HOG-derived sparse codes",
         "randomization": f"{n_seed_blocks} fixed encoder seed blocks",
         "evaluation": "5-fold GroupKFold by participant; target and lure trials only",
         "interpretation_limit": "visual and behavioral prediction; not a neural or biological validation",
