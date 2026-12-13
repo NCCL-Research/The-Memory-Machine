@@ -18,5 +18,5 @@ def test_visual_patch_code_has_exact_sparsity():
 
 def test_visual_similarity_metrics_return_one_for_identical_vectors():
     values = np.linspace(0.0, 1.0, 128)
-    assert _cosine_similarity(values, values) == 1.0
+    assert np.isclose(_cosine_similarity(values, values), 1.0)
     assert np.isclose(_pearson_similarity(values, values), 1.0)
