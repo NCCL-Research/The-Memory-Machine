@@ -20,7 +20,7 @@ jobs:
           python-version: "3.12"
       - name: Install spreadsheet reader
         run: python -m pip install openpyxl
-      - name: Compare OSF stimulus references with public fractal image set
+      - name: Map trial fields to fractal triplet members
         run: |
           python - <<'PY'
           import io
@@ -71,59 +71,48 @@ jobs:
           }
           fields = ("CurrentImage", "EncodingImage", "TripletMemberA",
                     "TripletMemberB", "TripletMemberC")
-          referenced = set()
-          field_counts = {field: set() for field in fields}
-          relation_counts = Counter()
-          relation_by_stim = Counter()
-          for name, sheet in workbooks.items():
+          for workbook_name, sheet in workbooks.items():
               rows = sheet.iter_rows(values_only=True)
               headers = [str(x).strip() if x is not None else "" for x in next(rows, ())]
               indexes = {field: headers.index(field) for field in fields if field in headers}
               stim_index = headers.index("StimType") if "StimType" in headers else None
+              counts = Counter()
+              missing = Counter()
+              referenced = set()
               for row in rows:
                   values = {}
                   for field, index in indexes.items():
                       value = row[index]
                       if value is None:
+                          missing[field] += 1
                           continue
                       basename = PurePosixPath(str(value).replace("\\", "/")).name.casefold()
-                      if basename:
-                          field_counts[field].add(basename)
-                          referenced.add(basename)
-                          values[field] = basename
+                      values[field] = basename
+                      referenced.add(basename)
+                  stim = str(row[stim_index]).upper() if stim_index is not None else "UNKNOWN"
                   current = values.get("CurrentImage")
                   encoding = values.get("EncodingImage")
                   members = [values.get(f"TripletMember{x}") for x in "ABC"]
+                  counts[f"{stim}:rows"] += 1
+                  if current:
+                      counts[f"{stim}:current_present"] += 1
+                  if encoding:
+                      counts[f"{stim}:encoding_present"] += 1
+                  if current and encoding:
+                      counts[f"{stim}:current_eq_encoding"] += int(current == encoding)
                   for field, member in zip(("A", "B", "C"), members):
                       if current and member:
-                          relation_counts[f"current_eq_{field}"] += int(current == member)
+                          counts[f"{stim}:current_eq_{field}"] += int(current == member)
                       if encoding and member:
-                          relation_counts[f"encoding_eq_{field}"] += int(encoding == member)
-                  if current and encoding:
-                      relation_counts["current_eq_encoding"] += int(current == encoding)
-                  if stim_index is not None:
-                      stim = str(row[stim_index]).upper()
-                      if current and members:
-                          for field, member in zip(("A", "B", "C"), members):
-                              relation_by_stim[f"{stim}:current_eq_{field}"] += int(current == member)
-          matched = referenced & image_names
-          print(
-              "MM06_STIMULUS_MATCH|"
-              f"repo_images={len(image_names)}|"
-              f"unique_referenced={len(referenced)}|"
-              f"matched={len(matched)}|"
-              f"unmatched={len(referenced-matched)}"
-          )
-          for field, names in field_counts.items():
-              if names:
-                  print(
-                      "MM06_FIELD_MATCH|"
-                      f"field={field}|referenced={len(names)}|"
-                      f"matched={len(names & image_names)}|"
-                      f"unmatched={len(names-image_names)}"
-                  )
-          for key, count in sorted(relation_counts.items()):
-              print(f"MM06_RELATION|{key}|count={count}")
-          for key, count in sorted(relation_by_stim.items()):
-              print(f"MM06_STIM_RELATION|{key}|count={count}")
+                          counts[f"{stim}:encoding_eq_{field}"] += int(encoding == member)
+              print(
+                  "MM06_WORKBOOK|"
+                  f"file={workbook_name}|"
+                  f"unique_images_referenced={len(referenced)}|"
+                  f"image_names_matched={len(referenced & image_names)}"
+              )
+              for key, value in sorted(counts.items()):
+                  print(f"MM06_RELATION|file={workbook_name}|{key}|count={value}")
+              for field, value in sorted(missing.items()):
+                  print(f"MM06_MISSING|file={workbook_name}|field={field}|count={value}")
           PY
