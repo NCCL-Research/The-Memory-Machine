@@ -1,0 +1,90 @@
+name: Run MM-03
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "src/memory_machine/experiments/mm03.py"
+      - "src/memory_machine/experiments/mm03_analysis.py"
+      - "src/memory_machine/associative/**"
+      - "src/memory_machine/encoding/**"
+      - ".github/workflows/run-mm03.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  mm03:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GITHUB_HEAD_SHA: ${{ github.sha }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install package
+        run: python -m pip install --upgrade pip && python -m pip install .
+      - name: Run full MM-03 experiment
+        run: |
+          python - <<'PY'
+          from memory_machine.experiments.mm03 import run_mm03_experiment
+          from memory_machine.experiments.mm03_analysis import summarize_mm03_results
+
+          result = run_mm03_experiment(output_dir="artifacts/mm03")
+          analysis = summarize_mm03_results(
+              result, n_bootstrap=2000, output_dir="artifacts/mm03"
+          )
+          print(f"trial_rows={len(result['trials'])}")
+          print(f"network_rows={len(result['network'])}")
+          print(f"bank_design_rows={len(result['bank_design'])}")
+          print(f"cell_summary_rows={len(analysis['cell_summaries'])}")
+          print(f"block_summary_rows={len(analysis['block_summaries'])}")
+          print(f"contrast_rows={len(analysis['contrasts'])}")
+          for row in analysis["overall_summaries"]:
+              if row["bank_size"] == 128 and row["threshold_fraction"] in (0.75, 1.0, 1.25):
+                  print(
+                      "MM03_OVERALL|"
+                      f"encoder={row['encoder']}|threshold_fraction={row['threshold_fraction']}|"
+                      f"f1={row['f1_mean']:.6f}|f1_ci=[{row['f1_ci_low']:.6f},{row['f1_ci_high']:.6f}]|"
+                      f"exact={row['exact_reconstruction_mean']:.6f}|"
+                      f"unique_correct={row['unique_correct_mean']:.6f}|"
+                      f"baseline_unique={row['baseline_unique_correct_mean']:.6f}"
+                  )
+          for row in analysis["cell_summaries"]:
+              if row["bank_size"] == 128 and row["omissions"] == 6 and row["intrusions"] == 6:
+                  print(
+                      "MM03_HARD_CUE|"
+                      f"encoder={row['encoder']}|threshold_fraction={row['threshold_fraction']}|"
+                      f"f1={row['f1_mean']:.6f}|"
+                      f"precision={row['precision_mean']:.6f}|"
+                      f"recall={row['recall_mean']:.6f}|"
+                      f"exact={row['exact_reconstruction_mean']:.6f}|"
+                      f"unique={row['unique_correct_mean']:.6f}|"
+                      f"baseline_unique={row['baseline_unique_correct_mean']:.6f}"
+                  )
+          network_groups = {}
+          for row in result["network"]:
+              if row["bank_size"] == 128:
+                  network_groups.setdefault(row["encoder"], []).append(row)
+          for encoder, rows in sorted(network_groups.items()):
+              print(
+                  "MM03_NETWORK|"
+                  f"encoder={encoder}|"
+                  f"synapse_density={sum(r['synapse_density'] for r in rows) / len(rows):.6f}|"
+                  f"mean_stored_active={sum(r['mean_stored_active_count'] for r in rows) / len(rows):.4f}"
+              )
+          print(f"metadata={result['metadata'][0]}")
+          PY
+      - name: Upload MM-03 results
+        uses: actions/upload-artifact@v4
+        with:
+          name: mm03-results-${{ github.sha }}
+          path: artifacts/mm03/
+          if-no-files-found: error
+          retention-days: 90
