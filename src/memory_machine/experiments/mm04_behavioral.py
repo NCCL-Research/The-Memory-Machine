@@ -315,6 +315,16 @@ def main() -> None:
                 f"ci=[{row['ci_low']:.6f},{row['ci_high']:.6f}]|"
                 f"n_subjects={row['n_subjects']}"
             )
+    for row in result["summaries"]:
+        if row["group"] != "overall":
+            print(
+                "MM04_POSITION|"
+                f"group={row['group']}|level={row['level']}|"
+                f"metric={row['metric']}|"
+                f"mean_subject_rate={row['mean_subject_rate']:.6f}|"
+                f"ci=[{row['ci_low']:.6f},{row['ci_high']:.6f}]|"
+                f"n_subjects={row['n_subjects']}"
+            )
     print(f"metadata={result['counts'][0]}")
 
 
