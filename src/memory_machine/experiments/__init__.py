@@ -2,6 +2,7 @@
 
 from memory_machine.experiments.mm01 import run_mm01_experiment
 from memory_machine.experiments.mm02 import run_mm02_experiment
+from memory_machine.experiments.mm02_analysis import summarize_mm02_results
 from memory_machine.experiments.mm01_analysis import (
     analyze_mm01_by_realized_overlap,
     write_mm01_overlap_analysis,
@@ -12,6 +13,7 @@ __all__ = [
     "analyze_mm01_by_realized_overlap",
     "run_mm01_experiment",
     "run_mm02_experiment",
+    "summarize_mm02_results",
     "write_mm01_overlap_analysis",
     "write_mm01_overlap_plot",
 ]
