@@ -268,15 +268,16 @@ def _group_cv(
         output.append(row)
 
     comparisons = []
-    comparison_specs = [
-        ("mm01_hog_sparse_kwta", "mm01_patch_kwta"),
-        ("mm01_hog_sparse_kwta", "hog_features"),
-        ("mm01_hog_sparse_kwta", "human_ratings"),
-        ("mm01_hog_sparse_kwta", "mm01_hog_sparse_identity"),
-        ("mm01_hog_sparse_kwta", "mm01_hog_sparse_gaussian_threshold"),
-        ("mm01_hog_sparse_kwta", "mm01_hog_sparse_random_hash"),
-        ("mm01_hog_sparse_kwta_plus_ratings", "human_ratings"),
-    ]
+    comparison_specs = []
+    for encoder_name in ENCODER_NAMES:
+        for threshold_fraction in WILLSHAW_THRESHOLDS:
+            label = f"{threshold_fraction:.2f}".replace(".", "p")
+            reference_name = f"willshaw_{encoder_name}_t{label}"
+            comparison_specs.extend([
+                (reference_name, f"nearest_hog_sparse_{encoder_name}"),
+                (reference_name, "human_ratings"),
+                (reference_name, "hog_features"),
+            ])
     for reference_name, comparator_name in comparison_specs:
         reference = subject_metrics_by_model.get(reference_name, {})
         comparator = subject_metrics_by_model.get(comparator_name, {})
@@ -601,12 +602,64 @@ def run_mm06(
             "hog_sparse_kwta_d1", "hog_sparse_kwta_d2", "rating1", "rating2"
         ),
     }
+    for encoder_name in ENCODER_NAMES:
+        feature_sets[f"nearest_hog_sparse_{encoder_name}"] = (
+            f"hog_sparse_{encoder_name}_d1",
+            f"hog_sparse_{encoder_name}_d2",
+        )
+        for threshold_fraction in WILLSHAW_THRESHOLDS:
+            label = f"{threshold_fraction:.2f}".replace(".", "p")
+            model_name = f"willshaw_{encoder_name}_t{label}"
+            feature_sets[model_name] = (
+                f"willshaw_{encoder_name}_t{label}_d1",
+                f"willshaw_{encoder_name}_t{label}_d2",
+                f"willshaw_{encoder_name}_t{label}_active_fraction",
+            )
     cv_rows, cv_comparison_rows = _group_cv(
         enriched_rows,
         feature_sets,
         seed=base_seed + 999,
         n_bootstrap=n_bootstrap,
     )
+
+    triplet_stim_types = {}
+    for row in trial_rows:
+        key = (row["current"], row["image_a"], row["image_b"])
+        triplet_stim_types.setdefault(key, set()).add(row["stim_type"])
+    willshaw_reconstruction_rows = []
+    for stim_type in ("TARGET", "LURE"):
+        selected_triplets = [
+            triplet for triplet in unique_triplets
+            if triplet_stim_types.get(triplet) == {stim_type}
+        ]
+        for encoder_name in ENCODER_NAMES:
+            for threshold_fraction in WILLSHAW_THRESHOLDS:
+                label = f"{threshold_fraction:.2f}".replace(".", "p")
+                model_name = f"{encoder_name}_t{label}"
+                measurements = [
+                    willshaw_by_triplet[triplet][model_name]
+                    for triplet in selected_triplets
+                ]
+                if not measurements:
+                    continue
+                willshaw_reconstruction_rows.append({
+                    "stim_type": stim_type,
+                    "encoder": encoder_name,
+                    "threshold_fraction": threshold_fraction,
+                    "n_unique_triplets": len(measurements),
+                    "mean_best_distance": float(np.mean([
+                        item["best_distance"] for item in measurements
+                    ])),
+                    "mean_best_f1": float(np.mean([
+                        item["best_f1"] for item in measurements
+                    ])),
+                    "mean_output_active_fraction": float(np.mean([
+                        item["active_fraction"] for item in measurements
+                    ])),
+                    "mean_reconstruction_margin": float(np.mean([
+                        item["margin"] for item in measurements
+                    ])),
+                })
 
     counts = [{
         "published_final_sample": len(included),
@@ -615,6 +668,8 @@ def run_mm06(
         }),
         "valid_target_lure_trials": len(enriched_rows),
         "unique_stimulus_images": len(filenames),
+        "unique_target_lure_triplets": len(unique_triplets),
+        "willshaw_threshold_fractions": ";".join(map(str, WILLSHAW_THRESHOLDS)),
         "image_files_featured": len(image_features),
         "encoder_seed_blocks": n_seed_blocks,
         "input_code_dimensions": 128,
@@ -638,6 +693,7 @@ def run_mm06(
         "memory_encoders": "MM-01 identity, Gaussian threshold, k-WTA, random hash applied to patch and HOG-derived sparse codes",
         "randomization": f"{n_seed_blocks} fixed encoder seed blocks",
         "evaluation": "5-fold GroupKFold by participant; target and lure trials only",
+        "associative_stage": "two-pattern auto-associative Willshaw recall on HOG-derived sparse codes; thresholds swept, not selected on held-out data",
         "interpretation_limit": "visual and behavioral prediction; not a neural or biological validation",
         "privacy": "participant identifiers and image files are not exported",
     }]
@@ -645,6 +701,7 @@ def run_mm06(
         "counts": counts,
         "feature_correlations": correlation_rows,
         "encoder_correlations": encoder_correlation_rows,
+        "willshaw_reconstruction": willshaw_reconstruction_rows,
         "cross_validation": cv_rows,
         "cross_validation_comparisons": cv_comparison_rows,
         "metadata": metadata,
