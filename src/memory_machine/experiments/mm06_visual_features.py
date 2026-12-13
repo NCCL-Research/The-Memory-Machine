@@ -19,6 +19,7 @@ from typing import Any
 
 import numpy as np
 
+from memory_machine.associative import WillshawAssociativeMemory
 from memory_machine.encoding.encoders import build_mm01_encoders
 from memory_machine.experiments.mm05_pattern_separation import (
     _load_workbook_rows,
@@ -36,6 +37,7 @@ ENCODER_NAMES = (
     "random_hash",
 )
 RAW_FEATURE_NAMES = ("pixel", "histogram", "ssim", "hog")
+WILLSHAW_THRESHOLDS = (0.5, 0.75, 1.0, 1.25)
 
 
 def _basename(value: Any) -> str:
@@ -406,6 +408,56 @@ def run_mm06(
                     for image_name, pattern in patterns.items()
                 })
 
+    unique_triplets = sorted({
+        (row["current"], row["image_a"], row["image_b"])
+        for row in trial_rows
+    })
+    willshaw_by_triplet: dict[tuple[str, str, str], dict[str, dict]] = {}
+    for triplet in unique_triplets:
+        current_name, image_a_name, image_b_name = triplet
+        triplet_results = {}
+        for encoder_name in ENCODER_NAMES:
+            for threshold_fraction in WILLSHAW_THRESHOLDS:
+                measurements = []
+                for block in range(n_seed_blocks):
+                    representations = encoded["hog_sparse"][encoder_name][block]
+                    stored = np.stack([
+                        representations[image_a_name],
+                        representations[image_b_name],
+                    ])
+                    memory = WillshawAssociativeMemory(n_features=128).fit(stored)
+                    cue = representations[current_name]
+                    threshold = max(
+                        1, int(np.ceil(threshold_fraction * int(cue.sum())))
+                    )
+                    recalled = memory.recall(cue, threshold=threshold)
+                    distance_a = float(np.mean(recalled != stored[0]))
+                    distance_b = float(np.mean(recalled != stored[1]))
+
+                    def _f1(reference: np.ndarray) -> float:
+                        tp = int(np.count_nonzero(recalled & reference))
+                        fp = int(np.count_nonzero(recalled & ~reference))
+                        fn = int(np.count_nonzero(~recalled & reference))
+                        return (
+                            2.0 * tp / (2 * tp + fp + fn)
+                            if (2 * tp + fp + fn) else 0.0
+                        )
+
+                    measurements.append({
+                        "d1": distance_a,
+                        "d2": distance_b,
+                        "best_distance": min(distance_a, distance_b),
+                        "margin": abs(distance_a - distance_b),
+                        "best_f1": max(_f1(stored[0]), _f1(stored[1])),
+                        "active_fraction": float(recalled.mean()),
+                    })
+                label = f"{threshold_fraction:.2f}".replace(".", "p")
+                triplet_results[f"{encoder_name}_t{label}"] = {
+                    metric: float(np.mean([item[metric] for item in measurements]))
+                    for metric in measurements[0]
+                }
+        willshaw_by_triplet[triplet] = triplet_results
+
     enriched_rows = []
     pair_values: dict[tuple[str, str, str], list[dict[str, float]]] = defaultdict(list)
     for row in trial_rows:
@@ -434,6 +486,13 @@ def run_mm06(
                 enriched[f"{family}_{encoder_name}_min"] = float(
                     np.mean(np.minimum(d1_values, d2_values))
                 )
+                enriched[f"{family}_{encoder_name}_margin"] = float(
+                    np.mean(np.abs(np.asarray(d1_values) - np.asarray(d2_values)))
+                )
+        triplet = (row["current"], row["image_a"], row["image_b"])
+        for model_name, metrics in willshaw_by_triplet[triplet].items():
+            for metric, value in metrics.items():
+                enriched[f"willshaw_{model_name}_{metric}"] = value
         enriched_rows.append(enriched)
 
         if row["stim_type"] == "LURE":
