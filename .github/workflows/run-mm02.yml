@@ -40,6 +40,17 @@ jobs:
           print(f"cell_summary_rows={len(analysis['cell_summaries'])}")
           print(f"block_summary_rows={len(analysis['block_summaries'])}")
           print(f"paired_contrast_rows={len(analysis['contrasts'])}")
+          for row in analysis["overall_summaries"]:
+              print(
+                  "MM02_OVERALL|"
+                  f"encoder={row['encoder']}|bank_size={row['bank_size']}|"
+                  f"unique_correct={row['unique_correct_mean']:.6f}|"
+                  f"unique_correct_ci=[{row['unique_correct_ci_low']:.6f},{row['unique_correct_ci_high']:.6f}]|"
+                  f"tie_hit={row['tie_aware_target_hit_mean']:.6f}|"
+                  f"ambiguous={row['ambiguous_minimum_mean']:.6f}|"
+                  f"target_distance={row['target_distance_mean']:.6f}|"
+                  f"margin={row['nearest_distractor_margin_mean']:.6f}"
+              )
           print("MM-02 complete")
           print(f"trial_rows={len(result['trials'])}")
           print(f"collision_rows={len(result['collisions'])}")
