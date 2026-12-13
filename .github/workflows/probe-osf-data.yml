@@ -14,43 +14,51 @@ jobs:
   probe:
     runs-on: ubuntu-latest
     steps:
-      - name: Probe OSF public project API
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install spreadsheet reader
+        run: python -m pip install openpyxl
+      - name: Inspect OSF behavioral workbook structure
         run: |
           python - <<'PY'
+          import io
           import json
-          import urllib.error
           import urllib.request
+          from openpyxl import load_workbook
 
-          urls = [
-              "https://api.osf.io/v2/nodes/q9wks/files/",
-              "https://api.osf.io/v2/nodes/q9wks/files/osfstorage/",
-              "https://api.osf.io/v2/nodes/q9wks/files/osfstorage/?view_only=93849d7075374aad8dfce5b6c69e4e8a",
-          ]
-          for url in urls:
+          url = "https://api.osf.io/v2/nodes/q9wks/files/osfstorage/?view_only=93849d7075374aad8dfce5b6c69e4e8a"
+          request = urllib.request.Request(
+              url,
+              headers={
+                  "User-Agent": "The-Memory-Machine-Research/1.0",
+                  "Accept": "application/vnd.api+json",
+              },
+          )
+          with urllib.request.urlopen(request, timeout=60) as response:
+              payload = json.loads(response.read().decode("utf-8"))
+          for item in payload.get("data", []):
+              name = item.get("attributes", {}).get("name", "")
+              download_url = item.get("links", {}).get("download")
+              if not name.lower().endswith(".xlsx") or not download_url:
+                  continue
               request = urllib.request.Request(
-                  url,
-                  headers={
-                      "User-Agent": "The-Memory-Machine-Research/1.0",
-                      "Accept": "application/vnd.api+json",
-                  },
+                  download_url,
+                  headers={"User-Agent": "The-Memory-Machine-Research/1.0"},
               )
-              try:
-                  with urllib.request.urlopen(request, timeout=30) as response:
-                      payload = json.loads(response.read().decode("utf-8"))
-                      data = payload.get("data", [])
-                      if isinstance(data, dict):
-                          data = [data]
-                      names = [
-                          item.get("attributes", {}).get("name", "")
-                          for item in data
-                      ]
-                      print(
-                          f"OSF_PROBE|status={response.status}|"
-                          f"data_items={len(data)}|"
-                          f"names={';'.join(names[:20])}"
-                      )
-              except urllib.error.HTTPError as error:
-                  print(f"OSF_PROBE|status={error.code}|url={url}")
-              except Exception as error:
-                  print(f"OSF_PROBE|error={type(error).__name__}")
+              with urllib.request.urlopen(request, timeout=120) as response:
+                  workbook_bytes = response.read()
+              workbook = load_workbook(
+                  io.BytesIO(workbook_bytes), read_only=True, data_only=True
+              )
+              for sheet in workbook.worksheets:
+                  iterator = sheet.iter_rows(values_only=True)
+                  header = next(iterator, ())
+                  print(
+                      "OSF_WORKBOOK|"
+                      f"file={name}|sheet={sheet.title}|"
+                      f"rows={sheet.max_row}|columns={sheet.max_column}|"
+                      f"headers={';'.join(str(x) for x in header if x is not None)}"
+                  )
           PY
