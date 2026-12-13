@@ -51,6 +51,37 @@ jobs:
                   f"target_distance={row['target_distance_mean']:.6f}|"
                   f"margin={row['nearest_distractor_margin_mean']:.6f}"
               )
+          collision_groups = {}
+          for row in result["collisions"]:
+              key = (row["encoder"], row["bank_size"])
+              collision_groups.setdefault(key, []).append(row)
+          for (encoder, load), rows in sorted(collision_groups.items()):
+              print(
+                  "MM02_COLLISION|"
+                  f"encoder={encoder}|bank_size={load}|"
+                  f"unique_encoded={sum(r['unique_encoded_patterns'] for r in rows) / len(rows):.4f}|"
+                  f"collided_stored={sum(r['collided_stored_patterns'] for r in rows) / len(rows):.4f}|"
+                  f"collision_pair_rate={sum(r['collision_pair_rate'] for r in rows) / len(rows):.8f}|"
+                  f"mean_active={sum(r['mean_stored_active_count'] for r in rows) / len(rows):.4f}"
+              )
+          for row in analysis["cell_summaries"]:
+              if row["bank_size"] == 128 and row["omissions"] in (0, 6):
+                  print(
+                      "MM02_CELL|"
+                      f"encoder={row['encoder']}|d={row['omissions']}|i={row['intrusions']}|"
+                      f"unique={row['unique_correct_mean']:.6f}|"
+                      f"ci=[{row['unique_correct_ci_low']:.6f},{row['unique_correct_ci_high']:.6f}]|"
+                      f"tie_hit={row['tie_aware_target_hit_mean']:.6f}|"
+                      f"ambiguous={row['ambiguous_minimum_mean']:.6f}"
+                  )
+          for row in analysis["contrasts"]:
+              if row["contrast"] == "intrusion_i_minus_0" and row["bank_size"] == 128 and row["omissions"] in (0, 6):
+                  print(
+                      "MM02_INTRUSION_CONTRAST|"
+                      f"encoder={row['encoder']}|d={row['omissions']}|i={row['intrusions']}|"
+                      f"delta={row['mean_difference']:.6f}|"
+                      f"ci=[{row['ci_low']:.6f},{row['ci_high']:.6f}]"
+                  )
           print("MM-02 complete")
           print(f"trial_rows={len(result['trials'])}")
           print(f"collision_rows={len(result['collisions'])}")
