@@ -696,11 +696,10 @@ def main() -> None:
             print(
                 "MM05_CV|"
                 f"task={row['task']}|model={row['model']}|"
-                f"auc={row['pooled_auc']:.6f}|"
-                f"log_loss={row['pooled_log_loss']:.6f}|"
-                f"brier={row['pooled_brier']:.6f}|"
-                f"mean_subject_auc={row['mean_participant_auc']:.6f}|"
-                f"subject_auc_ci=[{row['participant_auc_ci_low']:.6f},{row['participant_auc_ci_high']:.6f}]"
+                f"mean_subject_auc={row['mean_subject_auc']:.6f}|"
+                f"subject_auc_ci=[{row['subject_auc_ci_low']:.6f},{row['subject_auc_ci_high']:.6f}]|"
+                f"mean_subject_log_loss={row['mean_subject_log_loss']:.6f}|"
+                f"mean_subject_brier={row['mean_subject_brier']:.6f}"
             )
         else:
             print(f"MM05_CV_ERROR|task={row['task']}|error={row['error_type']}")
