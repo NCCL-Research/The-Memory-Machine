@@ -42,6 +42,24 @@ jobs:
           print(f"bank_design_rows={len(result['bank_design'])}")
           print(f"cell_summary_rows={len(analysis['cell_summaries'])}")
           print(f"paired_contrast_rows={len(analysis['contrasts'])}")
+          for row in result["collisions"]:
+              if row["bank_size"] == 128:
+                  print(
+                      "MM02B_COLLISION|"
+                      f"encoder={row['encoder']}|block={row['seed_block']}|"
+                      f"unique_encoded={row['unique_encoded_patterns']}|"
+                      f"collided_stored={row['collided_stored_patterns']}|"
+                      f"collision_pair_rate={row['collision_pair_rate']:.8f}|"
+                      f"mean_active={row['mean_stored_active_count']:.4f}"
+                  )
+          for row in analysis["contrasts"]:
+              if row["contrast"] == "intrusion_i_minus_0" and row["bank_size"] == 128 and row["omissions"] in (0, 6):
+                  print(
+                      "MM02B_INTRUSION|"
+                      f"encoder={row['encoder']}|d={row['omissions']}|i={row['intrusions']}|"
+                      f"delta={row['mean_difference']:.6f}|"
+                      f"ci=[{row['ci_low']:.6f},{row['ci_high']:.6f}]"
+                  )
           for row in analysis["overall_summaries"]:
               print(
                   "MM02B_OVERALL|"
