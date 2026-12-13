@@ -250,6 +250,23 @@ def analyze_pattern_separation(
                 key_compared += 1
                 key_matches += int((key == "c") == bool(new_response))
 
+        def _length_counts(values):
+            counts = {}
+            for value in values:
+                counts[len(value)] = counts.get(len(value), 0) + 1
+            return ";".join(f"{length}:{count}" for length, count in sorted(counts.items()))
+
+        numeric_ids = all(value.isdigit() for value in included | participant_ids_all)
+        padded_intersection = (
+            len({value.zfill(6) for value in included}
+                & {value.zfill(6) for value in participant_ids_all})
+            if numeric_ids else None
+        )
+        stripped_intersection = (
+            len({value.lstrip("0") or "0" for value in included}
+                & {value.lstrip("0") or "0" for value in participant_ids_all})
+            if numeric_ids else None
+        )
         counts_rows.append({
             "task": task,
             "trial_rows_in_workbook": len(rows),
@@ -259,6 +276,10 @@ def analyze_pattern_separation(
             "final_sample_participants_with_valid_trials": len(participants),
             "final_sample_participants_without_valid_trials": len(participants_without_valid_trials),
             "final_sample_participants_absent_from_workbook": len(participants_absent_from_workbook),
+            "summary_id_length_counts": _length_counts(included),
+            "trial_id_length_counts": _length_counts(participant_ids_all),
+            "intersection_after_6_digit_padding": padded_intersection,
+            "intersection_after_leading_zero_strip": stripped_intersection,
             "valid_final_sample_trials": len(selected),
             "excluded_or_invalid_trials": len(rows) - len(selected),
             "response_scoring_rule_agreement": scoring_matches / len(selected),
@@ -344,6 +365,9 @@ def analyze_pattern_separation(
                 "n_paired_participants": len(paired),
                 "derived_mean": float(np.mean([x[0] for x in paired])) if paired else None,
                 "author_mean": float(np.mean([x[1] for x in paired])) if paired else None,
+                "author_full_sample_mean": float(np.mean([
+                    value for value in author_by_id.values() if value is not None
+                ])) if author_by_id else None,
                 "mean_absolute_difference": float(np.mean(differences)) if differences else None,
             })
 
