@@ -750,6 +750,16 @@ def main() -> None:
             f"encoder={row['encoder']}|n_pairs={row['n_unique_image_pairs']}|"
             f"spearman={row['spearman_rho']:.6f}|p={row['spearman_p']:.6g}"
         )
+    for row in result["willshaw_reconstruction"]:
+        print(
+            "MM06_WILLSHAW|"
+            f"stim={row['stim_type']}|encoder={row['encoder']}|"
+            f"threshold={row['threshold_fraction']:.2f}|"
+            f"best_distance={row['mean_best_distance']:.6f}|"
+            f"best_f1={row['mean_best_f1']:.6f}|"
+            f"active_fraction={row['mean_output_active_fraction']:.6f}|"
+            f"n_triplets={row['n_unique_triplets']}"
+        )
     for row in result["cross_validation"]:
         print(
             "MM06_CV|"
