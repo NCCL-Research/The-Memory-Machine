@@ -157,17 +157,17 @@ def analyze_paired_associate_events(
                 counts["n_unscorable_probes"] += 1
                 continue
 
-            response_words = [
+            event_words = [
                 _normalise_word(row.get("resp_word"))
                 for row in probe_responses
             ]
-            response_words = [
-                word for word in response_words if word not in PLACEHOLDERS
+            valid_response_words = [
+                word for word in event_words if word not in PLACEHOLDERS
             ]
-            first_word = response_words[0] if response_words else ""
-            first_correct = int(first_word == target)
-            any_correct = int(any(word == target for word in response_words))
-            if not response_words:
+            first_event_word = event_words[0] if event_words else ""
+            first_correct = int(first_event_word == target)
+            any_correct = int(any(word == target for word in valid_response_words))
+            if not valid_response_words:
                 counts["n_missing_response"] += 1
             if len(probe_responses) > 1:
                 counts["n_multi_response_probes"] += 1
@@ -180,7 +180,7 @@ def analyze_paired_associate_events(
             subject_trials[subject].append({
                 "first_exact": first_correct,
                 "any_exact": any_correct,
-                "has_response": int(bool(response_words)),
+                "has_response": int(bool(valid_response_words)),
                 "multi_response": int(len(probe_responses) > 1),
                 "serialpos": serialpos,
                 "probepos": probepos,
