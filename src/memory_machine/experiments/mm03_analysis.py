@@ -119,7 +119,8 @@ def summarize_mm03_results(
                     "mean": mean,
                     "n_trials": len(block_data[block][metric]),
                 })
-            block_means[key].update({b: {metric: v} for b, v in per_block.items()})
+            for block, value in per_block.items():
+                block_means[key].setdefault(block, {})[metric] = value
         summary["n_seed_blocks"] = len(block_data)
         cell_summaries.append(summary)
 
@@ -150,7 +151,8 @@ def summarize_mm03_results(
             summary[f"{metric}_mean"] = float(values.mean())
             summary[f"{metric}_ci_low"] = low
             summary[f"{metric}_ci_high"] = high
-            overall_block_means[key].update({b: {metric: v} for b, v in per_block.items()})
+            for block, value in per_block.items():
+                overall_block_means[key].setdefault(block, {})[metric] = value
         summary["n_seed_blocks"] = len(data)
         overall_summaries.append(summary)
 
