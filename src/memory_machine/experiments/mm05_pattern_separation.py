@@ -191,6 +191,7 @@ def analyze_pattern_separation(
     glm_rows: list[dict] = []
     crosscheck_rows: list[dict] = []
     cv_rows: list[dict] = []
+    cv_comparison_rows: list[dict] = []
 
     author_metrics = {
         "OBJ": {
@@ -445,6 +446,7 @@ def analyze_pattern_separation(
                     }
                     n_splits = min(5, len(np.unique(groups)))
                     splitter = GroupKFold(n_splits=n_splits)
+                    subject_metrics_by_model = {}
                     for model_name, features in feature_sets.items():
                         predictions = np.full(y.shape, np.nan, dtype=np.float64)
                         for train_idx, test_idx in splitter.split(features, y, groups):
@@ -462,40 +464,80 @@ def analyze_pattern_separation(
                         valid = np.isfinite(predictions)
                         y_valid = y[valid]
                         p_valid = predictions[valid]
-                        auc = (
+                        pooled_auc = (
                             float(roc_auc_score(y_valid, p_valid))
                             if len(np.unique(y_valid)) == 2 else float("nan")
                         )
-                        fold_subject_metrics = []
+                        subject_metrics = {}
                         for participant in np.unique(groups[valid]):
                             mask = valid & (groups == participant)
                             subject_y = y[mask]
                             subject_p = predictions[mask]
-                            if len(np.unique(subject_y)) == 2:
-                                fold_subject_metrics.append(
+                            if len(subject_y) == 0:
+                                continue
+                            subject_metrics[participant] = {
+                                "auc": (
                                     float(roc_auc_score(subject_y, subject_p))
-                                )
-                        mean_subject_auc, auc_low, auc_high = _participant_bootstrap(
-                            fold_subject_metrics, rng=rng, n_bootstrap=n_bootstrap
-                        )
-                        cv_rows.append({
+                                    if len(np.unique(subject_y)) == 2 else float("nan")
+                                ),
+                                "brier": float(brier_score_loss(subject_y, subject_p)),
+                                "log_loss": float(log_loss(subject_y, subject_p, labels=[0, 1])),
+                                "accuracy": float(accuracy_score(subject_y, subject_p >= 0.5)),
+                                "balanced_accuracy": float(
+                                    balanced_accuracy_score(subject_y, subject_p >= 0.5)
+                                ),
+                            }
+                        subject_metrics_by_model[model_name] = subject_metrics
+                        row = {
                             "task": task,
                             "model": model_name,
                             "cv_scheme": f"{n_splits}-fold GroupKFold by participant",
                             "n_trials": int(valid.sum()),
-                            "n_participants": int(len(np.unique(groups[valid]))),
-                            "pooled_auc": auc,
-                            "pooled_log_loss": float(log_loss(y_valid, p_valid, labels=[0, 1])),
-                            "pooled_brier": float(brier_score_loss(y_valid, p_valid)),
-                            "pooled_accuracy": float(accuracy_score(y_valid, p_valid >= 0.5)),
-                            "pooled_balanced_accuracy": float(
-                                balanced_accuracy_score(y_valid, p_valid >= 0.5)
-                            ),
-                            "mean_participant_auc": mean_subject_auc,
-                            "participant_auc_ci_low": auc_low,
-                            "participant_auc_ci_high": auc_high,
-                            "n_participants_with_both_classes": len(fold_subject_metrics),
-                        })
+                            "n_participants": int(len(subject_metrics)),
+                            "pooled_auc_supplementary": pooled_auc,
+                        }
+                        for metric in ("auc", "brier", "log_loss", "accuracy", "balanced_accuracy"):
+                            values = [
+                                metrics[metric]
+                                for metrics in subject_metrics.values()
+                                if np.isfinite(metrics[metric])
+                            ]
+                            mean, low, high = _participant_bootstrap(
+                                values, rng=rng, n_bootstrap=n_bootstrap
+                            )
+                            row[f"mean_subject_{metric}"] = mean
+                            row[f"subject_{metric}_ci_low"] = low
+                            row[f"subject_{metric}_ci_high"] = high
+                        cv_rows.append(row)
+
+                    reference = subject_metrics_by_model.get("both_main_effects", {})
+                    for comparator in ("enc1_only", "enc2_only", "both_plus_interaction"):
+                        comparison = subject_metrics_by_model.get(comparator, {})
+                        paired_subjects = sorted(set(reference) & set(comparison))
+                        for metric in ("auc", "brier", "log_loss"):
+                            differences = [
+                                reference[participant][metric] - comparison[participant][metric]
+                                for participant in paired_subjects
+                                if np.isfinite(reference[participant][metric])
+                                and np.isfinite(comparison[participant][metric])
+                            ]
+                            mean, low, high = _participant_bootstrap(
+                                differences, rng=rng, n_bootstrap=n_bootstrap
+                            )
+                            cv_comparison_rows.append({
+                                "task": task,
+                                "reference_model": "both_main_effects",
+                                "comparator_model": comparator,
+                                "metric": metric,
+                                "delta_reference_minus_comparator": mean,
+                                "ci_low": low,
+                                "ci_high": high,
+                                "n_paired_participants": len(differences),
+                                "interpretation": (
+                                    "positive favors both_main_effects for AUC; "
+                                    "negative favors both_main_effects for Brier/log_loss"
+                                ),
+                            })
             except Exception as error:
                 cv_rows.append({
                     "task": task,
@@ -587,6 +629,7 @@ def analyze_pattern_separation(
         "glm": glm_rows,
         "author_crosscheck": crosscheck_rows,
         "cross_validation": cv_rows,
+        "cross_validation_comparisons": cv_comparison_rows,
         "metadata": metadata_rows,
     }
 
@@ -661,6 +704,15 @@ def main() -> None:
             )
         else:
             print(f"MM05_CV_ERROR|task={row['task']}|error={row['error_type']}")
+    for row in result["cross_validation_comparisons"]:
+        print(
+            "MM05_CV_COMPARE|"
+            f"task={row['task']}|reference={row['reference_model']}|"
+            f"comparator={row['comparator_model']}|metric={row['metric']}|"
+            f"delta={row['delta_reference_minus_comparator']:.6f}|"
+            f"ci=[{row['ci_low']:.6f},{row['ci_high']:.6f}]|"
+            f"n={row['n_paired_participants']}"
+        )
     for row in result["glm"]:
         if row.get("predictor") != "MODEL_ERROR":
             print(
