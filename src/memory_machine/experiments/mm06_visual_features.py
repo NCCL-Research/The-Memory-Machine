@@ -196,7 +196,7 @@ def _group_cv(
     *,
     seed: int,
     n_bootstrap: int,
-) -> list[dict]:
+) -> tuple[list[dict], list[dict]]:
     from sklearn.linear_model import LogisticRegression
     from sklearn.metrics import (
         accuracy_score, balanced_accuracy_score, brier_score_loss,
@@ -214,11 +214,9 @@ def _group_cv(
     splitter = GroupKFold(n_splits=min(5, len(unique_groups)))
     rng = np.random.default_rng(seed)
     output = []
+    subject_metrics_by_model = {}
     for model_name, feature_names in feature_sets.items():
-        X = np.asarray([
-            [row[name] for name in feature_names]
-            for row in rows
-        ], dtype=np.float64)
+        X = np.asarray([[row[name] for name in feature_names] for row in rows], dtype=np.float64)
         predictions = np.full(y.shape, np.nan, dtype=np.float64)
         for train, test in splitter.split(X, y, groups):
             model = make_pipeline(
@@ -247,6 +245,7 @@ def _group_cv(
                     balanced_accuracy_score(subject_y, subject_p >= 0.5)
                 ),
             }
+        subject_metrics_by_model[model_name] = per_subject
         row = {
             "model": model_name,
             "cv_scheme": f"{min(5, len(unique_groups))}-fold GroupKFold by participant",
@@ -265,7 +264,45 @@ def _group_cv(
             row[f"subject_{metric}_ci_low"] = low
             row[f"subject_{metric}_ci_high"] = high
         output.append(row)
-    return output
+
+    comparisons = []
+    comparison_specs = [
+        ("mm01_hog_sparse_kwta", "mm01_patch_kwta"),
+        ("mm01_hog_sparse_kwta", "hog_features"),
+        ("mm01_hog_sparse_kwta", "human_ratings"),
+        ("mm01_hog_sparse_kwta", "mm01_hog_sparse_identity"),
+        ("mm01_hog_sparse_kwta", "mm01_hog_sparse_gaussian_threshold"),
+        ("mm01_hog_sparse_kwta", "mm01_hog_sparse_random_hash"),
+        ("mm01_hog_sparse_kwta_plus_ratings", "human_ratings"),
+    ]
+    for reference_name, comparator_name in comparison_specs:
+        reference = subject_metrics_by_model.get(reference_name, {})
+        comparator = subject_metrics_by_model.get(comparator_name, {})
+        paired_subjects = sorted(set(reference) & set(comparator))
+        for metric in ("auc", "brier", "log_loss"):
+            differences = [
+                reference[participant][metric] - comparator[participant][metric]
+                for participant in paired_subjects
+                if np.isfinite(reference[participant][metric])
+                and np.isfinite(comparator[participant][metric])
+            ]
+            mean, low, high = _participant_bootstrap(
+                differences, rng=rng, n_bootstrap=n_bootstrap
+            )
+            comparisons.append({
+                "reference_model": reference_name,
+                "comparator_model": comparator_name,
+                "metric": metric,
+                "delta_reference_minus_comparator": mean,
+                "ci_low": low,
+                "ci_high": high,
+                "n_paired_participants": len(differences),
+                "interpretation": (
+                    "positive favors reference for AUC; negative favors reference "
+                    "for Brier/log_loss"
+                ),
+            })
+    return output, comparisons
 
 
 def run_mm06(
@@ -401,10 +438,28 @@ def run_mm06(
 
         if row["stim_type"] == "LURE":
             pair_values[("Enc1", row["current"], row["image_a"])].append({
-                "rating": row["rating1"], **pair_a
+                "rating": row["rating1"],
+                **pair_a,
+                **{
+                    f"patch_{encoder_name}": enriched[f"patch_{encoder_name}_d1"]
+                    for encoder_name in ENCODER_NAMES
+                },
+                **{
+                    f"hog_sparse_{encoder_name}": enriched[f"hog_sparse_{encoder_name}_d1"]
+                    for encoder_name in ENCODER_NAMES
+                },
             })
             pair_values[("Enc2", row["current"], row["image_b"])].append({
-                "rating": row["rating2"], **pair_b
+                "rating": row["rating2"],
+                **pair_b,
+                **{
+                    f"patch_{encoder_name}": enriched[f"patch_{encoder_name}_d2"]
+                    for encoder_name in ENCODER_NAMES
+                },
+                **{
+                    f"hog_sparse_{encoder_name}": enriched[f"hog_sparse_{encoder_name}_d2"]
+                    for encoder_name in ENCODER_NAMES
+                },
             })
 
     correlation_rows = []
@@ -429,6 +484,31 @@ def run_mm06(
                     "spearman_rho": float(spearman.statistic),
                     "spearman_p": float(spearman.pvalue),
                 })
+
+    encoder_correlation_rows = []
+    for encoder_reference in ("Enc1", "Enc2"):
+        for family in ("patch", "hog_sparse"):
+            for encoder_name in ENCODER_NAMES:
+                ratings = []
+                distances = []
+                feature_name = f"{family}_{encoder_name}"
+                for (label, current_name, encoded_name), values in pair_values.items():
+                    if label != encoder_reference:
+                        continue
+                    ratings.append(float(np.mean([item["rating"] for item in values])))
+                    distances.append(float(np.mean([item[feature_name] for item in values])))
+                if len(ratings) >= 3:
+                    pearson = pearsonr(ratings, distances)
+                    spearman = spearmanr(ratings, distances)
+                    encoder_correlation_rows.append({
+                        "encoding_reference": encoder_reference,
+                        "input_family": family,
+                        "encoder": encoder_name,
+                        "n_unique_image_pairs": len(ratings),
+                        "pearson_r": float(pearson.statistic),
+                        "spearman_rho": float(spearman.statistic),
+                        "spearman_p": float(spearman.pvalue),
+                    })
 
     feature_sets = {
         "human_ratings": ("rating1", "rating2"),
@@ -462,7 +542,7 @@ def run_mm06(
             "hog_sparse_kwta_d1", "hog_sparse_kwta_d2", "rating1", "rating2"
         ),
     }
-    cv_rows = _group_cv(
+    cv_rows, cv_comparison_rows = _group_cv(
         enriched_rows,
         feature_sets,
         seed=base_seed + 999,
@@ -505,7 +585,9 @@ def run_mm06(
     return {
         "counts": counts,
         "feature_correlations": correlation_rows,
+        "encoder_correlations": encoder_correlation_rows,
         "cross_validation": cv_rows,
+        "cross_validation_comparisons": cv_comparison_rows,
         "metadata": metadata,
     }
 
@@ -545,6 +627,13 @@ def main() -> None:
             f"n_pairs={row['n_unique_image_pairs']}|"
             f"spearman={row['spearman_rho']:.6f}|p={row['spearman_p']:.6g}"
         )
+    for row in result["encoder_correlations"]:
+        print(
+            "MM06_ENCODER_CORR|"
+            f"reference={row['encoding_reference']}|input={row['input_family']}|"
+            f"encoder={row['encoder']}|n_pairs={row['n_unique_image_pairs']}|"
+            f"spearman={row['spearman_rho']:.6f}|p={row['spearman_p']:.6g}"
+        )
     for row in result["cross_validation"]:
         print(
             "MM06_CV|"
@@ -553,6 +642,17 @@ def main() -> None:
             f"auc_ci=[{row['subject_auc_ci_low']:.6f},{row['subject_auc_ci_high']:.6f}]|"
             f"mean_subject_brier={row['mean_subject_brier']:.6f}|"
             f"mean_subject_log_loss={row['mean_subject_log_loss']:.6f}"
+        )
+
+
+    for row in result["cross_validation_comparisons"]:
+        print(
+            "MM06_CV_COMPARE|"
+            f"reference={row['reference_model']}|comparator={row['comparator_model']}|"
+            f"metric={row['metric']}|"
+            f"delta={row['delta_reference_minus_comparator']:.6f}|"
+            f"ci=[{row['ci_low']:.6f},{row['ci_high']:.6f}]|"
+            f"n={row['n_paired_participants']}"
         )
 
 
