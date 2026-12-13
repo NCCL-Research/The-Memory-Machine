@@ -1,0 +1,42 @@
+name: Run MM-05 Empirical Pattern Separation
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "src/memory_machine/experiments/mm05_pattern_separation.py"
+      - ".github/workflows/run-mm05-pattern-separation.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  mm05:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install analysis dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install . openpyxl statsmodels
+      - name: Run MM-05 behavioral analysis
+        run: |
+          python -m memory_machine.experiments.mm05_pattern_separation \
+            --cache-dir external/mm05_osf \
+            --output-dir artifacts/mm05 \
+            --bootstrap 10000
+      - name: Upload aggregate MM-05 results
+        uses: actions/upload-artifact@v4
+        with:
+          name: mm05-pattern-separation-${{ github.sha }}
+          path: artifacts/mm05/
+          if-no-files-found: error
+          retention-days: 90
