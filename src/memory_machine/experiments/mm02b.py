@@ -56,13 +56,15 @@ def _make_controlled_bank(
         seen.add(key)
         targets.append(candidate)
 
-    schedule = tuple(
-        overlap_levels[index % len(overlap_levels)]
-        for index in range(n_distractors_per_target)
-    )
     distractors: list[list[np.ndarray]] = [[] for _ in range(n_targets)]
     design_rows: list[dict] = []
     for target_index, target in enumerate(targets):
+        # Rotate tier order across targets so every nested load has a balanced
+        # mixture of similarity levels instead of confounding load with tier.
+        schedule = tuple(
+            overlap_levels[(slot + target_index) % len(overlap_levels)]
+            for slot in range(n_distractors_per_target)
+        )
         active = np.flatnonzero(target)
         inactive = np.flatnonzero(~target)
         for slot, overlap in enumerate(schedule):
@@ -276,6 +278,7 @@ def run_mm02b_experiment(
         "distractors_per_target": n_distractors,
         "fixed_target_design": True,
         "balanced_nested_distractors": True,
+        "overlap_tiers_rotated_across_targets": True,
         "independent_replication_unit": "seed_block",
         "expected_trial_count": (
             n_blocks * n_targets * len(ds) * len(ins) * len(sizes) * len(ENCODER_NAMES)
