@@ -661,6 +661,56 @@ def run_mm06(
                     ])),
                 })
 
+    target_triplets_by_pair = {}
+    lure_triplets_by_pair = {}
+    for triplet, types in triplet_stim_types.items():
+        pair_key = (triplet[1], triplet[2])
+        if types == {"TARGET"}:
+            target_triplets_by_pair[pair_key] = triplet
+        elif types == {"LURE"}:
+            lure_triplets_by_pair[pair_key] = triplet
+    paired_stimulus_pairs = sorted(
+        set(target_triplets_by_pair) & set(lure_triplets_by_pair)
+    )
+    pair_rng = np.random.default_rng(base_seed + 12_345)
+    willshaw_pair_comparison_rows = []
+    for encoder_name in ENCODER_NAMES:
+        for threshold_fraction in WILLSHAW_THRESHOLDS:
+            label = f"{threshold_fraction:.2f}".replace(".", "p")
+            model_name = f"{encoder_name}_t{label}"
+            target_metrics = [
+                willshaw_by_triplet[target_triplets_by_pair[pair_key]][model_name]
+                for pair_key in paired_stimulus_pairs
+            ]
+            lure_metrics = [
+                willshaw_by_triplet[lure_triplets_by_pair[pair_key]][model_name]
+                for pair_key in paired_stimulus_pairs
+            ]
+            comparisons = {
+                "target_minus_lure_best_f1": [
+                    target["best_f1"] - lure["best_f1"]
+                    for target, lure in zip(target_metrics, lure_metrics)
+                ],
+                "lure_minus_target_best_distance": [
+                    lure["best_distance"] - target["best_distance"]
+                    for target, lure in zip(target_metrics, lure_metrics)
+                ],
+            }
+            for metric, values in comparisons.items():
+                mean, low, high = _participant_bootstrap(
+                    values, rng=pair_rng, n_bootstrap=n_bootstrap
+                )
+                willshaw_pair_comparison_rows.append({
+                    "encoder": encoder_name,
+                    "threshold_fraction": threshold_fraction,
+                    "metric": metric,
+                    "mean_paired_difference": mean,
+                    "ci_low": low,
+                    "ci_high": high,
+                    "n_paired_stimulus_pairs": len(values),
+                    "bootstrap_unit": "unique stimulus pair (stored image A/B)",
+                })
+
     counts = [{
         "published_final_sample": len(included),
         "participants_with_valid_target_lure_trials": len({
@@ -702,6 +752,7 @@ def run_mm06(
         "feature_correlations": correlation_rows,
         "encoder_correlations": encoder_correlation_rows,
         "willshaw_reconstruction": willshaw_reconstruction_rows,
+        "willshaw_pair_comparisons": willshaw_pair_comparison_rows,
         "cross_validation": cv_rows,
         "cross_validation_comparisons": cv_comparison_rows,
         "metadata": metadata,
@@ -771,6 +822,15 @@ def main() -> None:
         )
 
 
+    for row in result["willshaw_pair_comparisons"]:
+        print(
+            "MM06_WILLSHAW_PAIRED|"
+            f"encoder={row['encoder']}|threshold={row['threshold_fraction']:.2f}|"
+            f"metric={row['metric']}|"
+            f"delta={row['mean_paired_difference']:.6f}|"
+            f"ci=[{row['ci_low']:.6f},{row['ci_high']:.6f}]|"
+            f"n_pairs={row['n_paired_stimulus_pairs']}"
+        )
     for row in result["cross_validation_comparisons"]:
         print(
             "MM06_CV_COMPARE|"
