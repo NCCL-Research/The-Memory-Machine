@@ -170,6 +170,7 @@ def analyze_pattern_separation(
     bootstrap_seed: int = 20261220,
     n_bootstrap: int = 10_000,
     fit_logistic_models: bool = True,
+    fit_cross_validation: bool = False,
 ) -> dict[str, list[dict]]:
     """Analyze object and location recognition at the participant level."""
     if isinstance(n_bootstrap, bool) or not isinstance(n_bootstrap, int) or n_bootstrap < 1:
@@ -189,6 +190,7 @@ def analyze_pattern_separation(
     bin_rows: list[dict] = []
     glm_rows: list[dict] = []
     crosscheck_rows: list[dict] = []
+    cv_rows: list[dict] = []
 
     author_metrics = {
         "OBJ": {
@@ -406,6 +408,102 @@ def analyze_pattern_separation(
                     "n_trials": sum(len(v) for v in by_participant.values()),
                 })
 
+        if fit_cross_validation:
+            try:
+                from sklearn.dummy import DummyClassifier
+                from sklearn.linear_model import LogisticRegression
+                from sklearn.metrics import (
+                    accuracy_score, balanced_accuracy_score, brier_score_loss,
+                    log_loss, roc_auc_score,
+                )
+                from sklearn.model_selection import GroupKFold
+                from sklearn.pipeline import make_pipeline
+                from sklearn.preprocessing import StandardScaler
+
+                predictor_fields = (
+                    ("RATING_Enc1_to_Rec", "RATING_Enc2_to_Rec")
+                    if task == "OBJ"
+                    else ("DIST_Enc1_to_Rec", "DIST_Enc2_to_Rec")
+                )
+                cv_data = []
+                for participant, stim, row, correct, new_response in selected:
+                    x1 = _to_float(row.get(predictor_fields[0]))
+                    x2 = _to_float(row.get(predictor_fields[1]))
+                    if x1 is not None and x2 is not None:
+                        cv_data.append((participant, new_response, x1, x2))
+                if len(cv_data) > 20 and len({item[0] for item in cv_data}) >= 3:
+                    groups = np.asarray([item[0] for item in cv_data])
+                    y = np.asarray([item[1] for item in cv_data], dtype=np.int64)
+                    x1 = np.asarray([item[2] for item in cv_data], dtype=np.float64)
+                    x2 = np.asarray([item[3] for item in cv_data], dtype=np.float64)
+                    feature_sets = {
+                        "intercept_only": np.column_stack([x1]),
+                        "enc1_only": x1.reshape(-1, 1),
+                        "enc2_only": x2.reshape(-1, 1),
+                        "both_main_effects": np.column_stack([x1, x2]),
+                        "both_plus_interaction": np.column_stack([x1, x2, x1 * x2]),
+                    }
+                    n_splits = min(5, len(np.unique(groups)))
+                    splitter = GroupKFold(n_splits=n_splits)
+                    for model_name, features in feature_sets.items():
+                        predictions = np.full(y.shape, np.nan, dtype=np.float64)
+                        for train_idx, test_idx in splitter.split(features, y, groups):
+                            if model_name == "intercept_only":
+                                model = DummyClassifier(strategy="prior")
+                            else:
+                                model = make_pipeline(
+                                    StandardScaler(),
+                                    LogisticRegression(C=1.0, max_iter=2000),
+                                )
+                            model.fit(features[train_idx], y[train_idx])
+                            predictions[test_idx] = model.predict_proba(
+                                features[test_idx]
+                            )[:, 1]
+                        valid = np.isfinite(predictions)
+                        y_valid = y[valid]
+                        p_valid = predictions[valid]
+                        auc = (
+                            float(roc_auc_score(y_valid, p_valid))
+                            if len(np.unique(y_valid)) == 2 else float("nan")
+                        )
+                        fold_subject_metrics = []
+                        for participant in np.unique(groups[valid]):
+                            mask = valid & (groups == participant)
+                            subject_y = y[mask]
+                            subject_p = predictions[mask]
+                            if len(np.unique(subject_y)) == 2:
+                                fold_subject_metrics.append(
+                                    float(roc_auc_score(subject_y, subject_p))
+                                )
+                        mean_subject_auc, auc_low, auc_high = _participant_bootstrap(
+                            fold_subject_metrics, rng=rng, n_bootstrap=n_bootstrap
+                        )
+                        cv_rows.append({
+                            "task": task,
+                            "model": model_name,
+                            "cv_scheme": f"{n_splits}-fold GroupKFold by participant",
+                            "n_trials": int(valid.sum()),
+                            "n_participants": int(len(np.unique(groups[valid]))),
+                            "pooled_auc": auc,
+                            "pooled_log_loss": float(log_loss(y_valid, p_valid, labels=[0, 1])),
+                            "pooled_brier": float(brier_score_loss(y_valid, p_valid)),
+                            "pooled_accuracy": float(accuracy_score(y_valid, p_valid >= 0.5)),
+                            "pooled_balanced_accuracy": float(
+                                balanced_accuracy_score(y_valid, p_valid >= 0.5)
+                            ),
+                            "mean_participant_auc": mean_subject_auc,
+                            "participant_auc_ci_low": auc_low,
+                            "participant_auc_ci_high": auc_high,
+                            "n_participants_with_both_classes": len(fold_subject_metrics),
+                        })
+            except Exception as error:
+                cv_rows.append({
+                    "task": task,
+                    "model": "MODEL_ERROR",
+                    "error_type": type(error).__name__,
+                    "cv_scheme": "GroupKFold by participant",
+                })
+
         if fit_logistic_models:
             try:
                 import pandas as pd
@@ -488,6 +586,7 @@ def analyze_pattern_separation(
         "similarity_bins": bin_rows,
         "glm": glm_rows,
         "author_crosscheck": crosscheck_rows,
+        "cross_validation": cv_rows,
         "metadata": metadata_rows,
     }
 
@@ -498,6 +597,7 @@ def run_mm05(
     output_dir: str | Path = "artifacts/mm05",
     n_bootstrap: int = 10_000,
     fit_logistic_models: bool = True,
+    fit_cross_validation: bool = True,
 ) -> dict[str, list[dict]]:
     paths = download_osf_workbooks(cache_dir)
     task_rows = {}
@@ -509,6 +609,7 @@ def run_mm05(
         summary_rows,
         n_bootstrap=n_bootstrap,
         fit_logistic_models=fit_logistic_models,
+        fit_cross_validation=fit_cross_validation,
     )
     directory = Path(output_dir)
     for name, rows in result.items():
@@ -547,6 +648,19 @@ def main() -> None:
             f"new_rate={row['mean_new_response_rate']:.6f}|"
             f"ci=[{row['ci_low']:.6f},{row['ci_high']:.6f}]"
         )
+    for row in result["cross_validation"]:
+        if row.get("model") != "MODEL_ERROR":
+            print(
+                "MM05_CV|"
+                f"task={row['task']}|model={row['model']}|"
+                f"auc={row['pooled_auc']:.6f}|"
+                f"log_loss={row['pooled_log_loss']:.6f}|"
+                f"brier={row['pooled_brier']:.6f}|"
+                f"mean_subject_auc={row['mean_participant_auc']:.6f}|"
+                f"subject_auc_ci=[{row['participant_auc_ci_low']:.6f},{row['participant_auc_ci_high']:.6f}]"
+            )
+        else:
+            print(f"MM05_CV_ERROR|task={row['task']}|error={row['error_type']}")
     for row in result["glm"]:
         if row.get("predictor") != "MODEL_ERROR":
             print(
