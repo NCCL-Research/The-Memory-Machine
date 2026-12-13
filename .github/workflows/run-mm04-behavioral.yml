@@ -1,0 +1,39 @@
+name: Run MM-04 Behavioral Validation
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "src/memory_machine/experiments/mm04_behavioral.py"
+      - ".github/workflows/run-mm04-behavioral.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  behavioral-validation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install package
+        run: python -m pip install --upgrade pip && python -m pip install .
+      - name: Analyze public paired-associate event files
+        run: |
+          python -m memory_machine.experiments.mm04_behavioral \
+            --download-cache external/mm04_dataset \
+            --output-dir artifacts/mm04
+      - name: Upload aggregate behavioral results
+        uses: actions/upload-artifact@v4
+        with:
+          name: mm04-behavioral-results-${{ github.sha }}
+          path: artifacts/mm04/
+          if-no-files-found: error
+          retention-days: 90
