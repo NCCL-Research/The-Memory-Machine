@@ -6,6 +6,7 @@ from memory_machine.experiments.mm06_visual_features import (
     _pearson_similarity,
     _top_k_binary,
     _validate_positive_int,
+    _stimulus_group_key,
 )
 
 
@@ -65,3 +66,16 @@ def test_mm06_positive_integer_validation_accepts_positive_integers(value):
 def test_mm06_positive_integer_validation_rejects_invalid_values(value):
     with pytest.raises(ValueError, match="must be a positive integer"):
         _validate_positive_int("n_seed_blocks", value)
+
+
+
+def test_stimulus_group_key_is_order_invariant():
+    first = _stimulus_group_key("image-a.jpg", "image-b.jpg", "image-c.jpg")
+    reordered = _stimulus_group_key("image-a.jpg", "image-c.jpg", "image-b.jpg")
+    assert first == reordered
+
+
+def test_stimulus_group_key_changes_when_any_stimulus_changes():
+    first = _stimulus_group_key("image-a.jpg", "image-b.jpg", "image-c.jpg")
+    changed = _stimulus_group_key("image-a.jpg", "image-b.jpg", "image-d.jpg")
+    assert first != changed
