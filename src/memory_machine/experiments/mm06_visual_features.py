@@ -223,6 +223,8 @@ def _group_cv(
     if any(group_column not in row for row in rows):
         raise ValueError(f"every row must contain group column {group_column!r}")
     groups = np.asarray([row[group_column] for row in rows])
+    participants = np.asarray([row["participant"] for row in rows])
+    unique_participants = np.unique(participants)
     y = np.asarray([row["response_new"] for row in rows], dtype=np.int64)
     unique_groups = np.unique(groups)
     if len(unique_groups) < 3:
@@ -251,8 +253,8 @@ def _group_cv(
             predictions[test] = model.predict_proba(X[test])[:, 1]
 
         per_subject = {}
-        for participant in unique_groups:
-            mask = groups == participant
+        for participant in unique_participants:
+            mask = participants == participant
             subject_y = y[mask]
             subject_p = predictions[mask]
             if not np.all(np.isfinite(subject_p)):
