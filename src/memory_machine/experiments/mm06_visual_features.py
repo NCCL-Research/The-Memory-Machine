@@ -312,6 +312,15 @@ def _group_cv(
     return output, comparisons
 
 
+def _validate_positive_int(name: str, value: Any) -> int:
+    """Return a positive integer parameter, rejecting booleans and floats."""
+    if isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, np.integer)):
+        raise ValueError(f"{name} must be a positive integer")
+    if value < 1:
+        raise ValueError(f"{name} must be a positive integer")
+    return int(value)
+
+
 def run_mm06(
     *,
     cache_dir: str | Path = "external/mm06",
@@ -320,6 +329,15 @@ def run_mm06(
     n_seed_blocks: int = 30,
     n_bootstrap: int = 10_000,
 ) -> dict[str, list[dict]]:
+    n_seed_blocks = _validate_positive_int("n_seed_blocks", n_seed_blocks)
+    n_bootstrap = _validate_positive_int("n_bootstrap", n_bootstrap)
+    if (
+        isinstance(base_seed, (bool, np.bool_))
+        or not isinstance(base_seed, (int, np.integer))
+        or base_seed < 0
+    ):
+        raise ValueError("base_seed must be a non-negative integer")
+
     from scipy.stats import pearsonr, spearmanr
 
     cache = Path(cache_dir)
