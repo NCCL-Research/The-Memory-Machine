@@ -196,12 +196,18 @@ def _download_image_features(
         return dict(pool.map(fetch_one, sorted(filenames)))
 
 
+def _stimulus_group_key(current: str, image_a: str, image_b: str) -> str:
+    """Stable key for one unordered three-image stimulus combination."""
+    return json.dumps(sorted((current, image_a, image_b)), separators=(",", ":"))
+
+
 def _group_cv(
     rows: list[dict],
     feature_sets: dict[str, tuple[str, ...]],
     *,
     seed: int,
     n_bootstrap: int,
+    group_column: str = "participant",
 ) -> tuple[list[dict], list[dict]]:
     from sklearn.linear_model import LogisticRegression
     from sklearn.metrics import (
@@ -212,12 +218,24 @@ def _group_cv(
     from sklearn.pipeline import make_pipeline
     from sklearn.preprocessing import StandardScaler
 
-    groups = np.asarray([row["participant"] for row in rows])
+    if not rows:
+        raise ValueError("rows must contain at least one trial")
+    if any(group_column not in row for row in rows):
+        raise ValueError(f"every row must contain group column {group_column!r}")
+    groups = np.asarray([row[group_column] for row in rows])
     y = np.asarray([row["response_new"] for row in rows], dtype=np.int64)
     unique_groups = np.unique(groups)
     if len(unique_groups) < 3:
-        raise ValueError("at least three participants are required for grouped CV")
-    splitter = GroupKFold(n_splits=min(5, len(unique_groups)))
+        raise ValueError(
+            f"at least three unique {group_column} groups are required for grouped CV"
+        )
+    n_splits = min(5, len(unique_groups))
+    splitter = GroupKFold(n_splits=n_splits)
+    cv_label = (
+        f"{n_splits}-fold GroupKFold by participant"
+        if group_column == "participant"
+        else f"{n_splits}-fold GroupKFold by stimulus triplet"
+    )
     rng = np.random.default_rng(seed)
     output = []
     subject_metrics_by_model = {}
@@ -254,7 +272,9 @@ def _group_cv(
         subject_metrics_by_model[model_name] = per_subject
         row = {
             "model": model_name,
-            "cv_scheme": f"{min(5, len(unique_groups))}-fold GroupKFold by participant",
+            "cv_scheme": cv_label,
+            "group_column": group_column,
+            "n_cv_groups": len(unique_groups),
             "n_trials": len(rows),
             "n_participants": len(per_subject),
         }
@@ -381,6 +401,7 @@ def run_mm06(
             "current": current,
             "image_a": image_a,
             "image_b": image_b,
+            "stimulus_group": _stimulus_group_key(current, image_a, image_b),
         })
 
     image_features = _download_image_features(
@@ -637,11 +658,23 @@ def run_mm06(
                 f"willshaw_{encoder_name}_t{label}_d2",
                 f"willshaw_{encoder_name}_t{label}_active_fraction",
             )
-    cv_rows, cv_comparison_rows = _group_cv(
+    participant_cv_rows, participant_cv_comparison_rows = _group_cv(
         enriched_rows,
         feature_sets,
         seed=base_seed + 999,
         n_bootstrap=n_bootstrap,
+        group_column="participant",
+    )
+    stimulus_cv_rows, stimulus_cv_comparison_rows = _group_cv(
+        enriched_rows,
+        feature_sets,
+        seed=base_seed + 1_999,
+        n_bootstrap=n_bootstrap,
+        group_column="stimulus_group",
+    )
+    cv_rows = participant_cv_rows + stimulus_cv_rows
+    cv_comparison_rows = (
+        participant_cv_comparison_rows + stimulus_cv_comparison_rows
     )
 
     triplet_stim_types = {}
@@ -764,7 +797,13 @@ def run_mm06(
         "visual_baselines": "pixel correlation, RGB histogram cosine, SSIM, HOG cosine",
         "memory_encoders": "MM-01 identity, Gaussian threshold, k-WTA, random hash applied to patch and HOG-derived sparse codes",
         "randomization": f"{n_seed_blocks} fixed encoder seed blocks",
-        "evaluation": "5-fold GroupKFold by participant; target and lure trials only",
+        "evaluation": (
+            "GroupKFold evaluated separately by participant and by unordered "
+            "three-image stimulus triplet; target and lure trials only. "
+            "Stimulus-triplet grouping prevents the same exact triplet from "
+            "appearing in both train and test, but does not guarantee that "
+            "individual images are unseen across folds."
+        ),
         "associative_stage": "two-pattern auto-associative Willshaw recall on HOG-derived sparse codes; thresholds swept, not selected on held-out data",
         "interpretation_limit": "visual and behavioral prediction; not a neural or biological validation",
         "privacy": "participant identifiers and image files are not exported",
