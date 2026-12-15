@@ -877,7 +877,7 @@ def main() -> None:
     for row in result["cross_validation"]:
         print(
             "MM06_CV|"
-            f"model={row['model']}|"
+            f"scheme={row['cv_scheme']}|model={row['model']}|"
             f"mean_subject_auc={row['mean_subject_auc']:.6f}|"
             f"auc_ci=[{row['subject_auc_ci_low']:.6f},{row['subject_auc_ci_high']:.6f}]|"
             f"mean_subject_brier={row['mean_subject_brier']:.6f}|"
