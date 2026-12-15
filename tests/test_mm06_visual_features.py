@@ -5,6 +5,7 @@ from memory_machine.experiments.mm06_visual_features import (
     _cosine_similarity,
     _pearson_similarity,
     _top_k_binary,
+    _validate_positive_int,
 )
 
 
@@ -52,3 +53,15 @@ def test_visual_similarity_metrics_return_one_for_identical_vectors():
     values = np.linspace(0.0, 1.0, 128)
     assert np.isclose(_cosine_similarity(values, values), 1.0)
     assert np.isclose(_pearson_similarity(values, values), 1.0)
+
+
+
+@pytest.mark.parametrize("value", [1, 2, np.int64(3)])
+def test_mm06_positive_integer_validation_accepts_positive_integers(value):
+    assert _validate_positive_int("n_bootstrap", value) == int(value)
+
+
+@pytest.mark.parametrize("value", [0, -1, 1.5, True, np.bool_(False), "3"])
+def test_mm06_positive_integer_validation_rejects_invalid_values(value):
+    with pytest.raises(ValueError, match="must be a positive integer"):
+        _validate_positive_int("n_seed_blocks", value)
