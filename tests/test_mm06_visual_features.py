@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 
 from memory_machine.experiments.mm06_visual_features import (
     _cosine_similarity,
@@ -14,6 +15,37 @@ def test_visual_patch_code_has_exact_sparsity():
     assert code.dtype == np.bool_
     assert int(code.sum()) == 16
     assert np.all(code[-16:])
+
+
+def test_visual_patch_code_resolves_ties_by_lower_index():
+    code = _top_k_binary(np.ones(128), k=3)
+    assert np.flatnonzero(code).tolist() == [0, 1, 2]
+
+
+@pytest.mark.parametrize("values", [np.zeros(127), np.zeros((8, 8))])
+def test_visual_patch_code_rejects_wrong_number_of_values(values):
+    with pytest.raises(ValueError, match="exactly 128"):
+        _top_k_binary(values)
+
+
+@pytest.mark.parametrize("k", [0, 129])
+def test_visual_patch_code_rejects_out_of_range_sparsity(k):
+    with pytest.raises(ValueError, match="between 1 and 128"):
+        _top_k_binary(np.zeros(128), k=k)
+
+
+@pytest.mark.parametrize("k", [1.5, True])
+def test_visual_patch_code_rejects_non_integer_sparsity(k):
+    with pytest.raises(TypeError, match="must be an integer"):
+        _top_k_binary(np.zeros(128), k=k)
+
+
+@pytest.mark.parametrize("bad_value", [np.nan, np.inf, -np.inf])
+def test_visual_patch_code_rejects_non_finite_values(bad_value):
+    values = np.zeros(128)
+    values[10] = bad_value
+    with pytest.raises(ValueError, match="must all be finite"):
+        _top_k_binary(values)
 
 
 def test_visual_similarity_metrics_return_one_for_identical_vectors():
