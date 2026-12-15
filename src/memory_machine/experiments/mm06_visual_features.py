@@ -46,11 +46,15 @@ def _basename(value: Any) -> str:
 
 def _top_k_binary(values: np.ndarray, k: int = 16) -> np.ndarray:
     """Encode a 16x8 grid as a 128-bit code with exactly k active patches."""
+    if isinstance(k, (bool, np.bool_)) or not isinstance(k, (int, np.integer)):
+        raise TypeError("k must be an integer")
+    if not 1 <= k <= 128:
+        raise ValueError("k must be between 1 and 128")
     array = np.asarray(values, dtype=np.float64).reshape(-1)
     if array.size != 128:
         raise ValueError("visual patch vector must contain exactly 128 values")
-    if not 1 <= k <= 128:
-        raise ValueError("k must be between 1 and 128")
+    if not np.all(np.isfinite(array)):
+        raise ValueError("visual patch values must all be finite")
     indices = np.argsort(-array, kind="stable")[:k]
     result = np.zeros(128, dtype=np.bool_)
     result[indices] = True
