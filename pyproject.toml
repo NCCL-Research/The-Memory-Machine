@@ -20,6 +20,13 @@ dependencies = [
 dev = [
   "pytest>=8.0"
 ]
+mm06 = [
+  "Pillow>=10.0",
+  "openpyxl>=3.1",
+  "scikit-image>=0.22",
+  "scikit-learn>=1.4",
+  "scipy>=1.11"
+]
 
 [tool.setuptools]
 package-dir = { "" = "src" }
