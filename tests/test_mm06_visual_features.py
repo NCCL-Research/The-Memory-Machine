@@ -7,6 +7,7 @@ from memory_machine.experiments.mm06_visual_features import (
     _top_k_binary,
     _validate_positive_int,
     _stimulus_group_key,
+    _image_disjoint_group_labels,
 )
 
 
@@ -79,3 +80,36 @@ def test_stimulus_group_key_changes_when_any_stimulus_changes():
     first = _stimulus_group_key("image-a.jpg", "image-b.jpg", "image-c.jpg")
     changed = _stimulus_group_key("image-a.jpg", "image-b.jpg", "image-d.jpg")
     assert first != changed
+
+
+
+def test_image_disjoint_groups_join_trials_that_share_any_image():
+    rows = [
+        {"current": "a.jpg", "image_a": "b.jpg", "image_b": "c.jpg"},
+        {"current": "d.jpg", "image_a": "c.jpg", "image_b": "e.jpg"},
+        {"current": "x.jpg", "image_a": "y.jpg", "image_b": "z.jpg"},
+    ]
+    labels, components = _image_disjoint_group_labels(rows)
+    assert labels[0] == labels[1]
+    assert labels[2] != labels[0]
+    assert len(components) == 2
+    assert sorted(item["n_unique_images"] for item in components) == [3, 5]
+
+
+def test_image_disjoint_groups_are_invariant_to_member_order():
+    rows = [
+        {"current": "a.jpg", "image_a": "b.jpg", "image_b": "c.jpg"},
+        {"current": "c.jpg", "image_a": "a.jpg", "image_b": "b.jpg"},
+    ]
+    labels, components = _image_disjoint_group_labels(rows)
+    assert labels == [labels[0], labels[0]]
+    assert len(components) == 1
+    assert components[0]["n_unique_images"] == 3
+
+
+def test_image_disjoint_groups_reject_missing_image_names():
+    rows = [
+        {"current": "a.jpg", "image_a": "b.jpg", "image_b": ""},
+    ]
+    with pytest.raises(ValueError, match="all three stimulus image names"):
+        _image_disjoint_group_labels(rows)
