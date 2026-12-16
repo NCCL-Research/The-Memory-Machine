@@ -2,10 +2,17 @@ name: Run MM-06 Visual Stimulus and Encoder Comparison
 
 on:
   workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - "src/memory_machine/experiments/mm06_visual_features.py"
+      - "tests/test_mm06_visual_features.py"
+      - ".github/workflows/run-mm06-visual-features.yml"
   push:
     branches: [main]
     paths:
       - "src/memory_machine/experiments/mm06_visual_features.py"
+      - "tests/test_mm06_visual_features.py"
       - ".github/workflows/run-mm06-visual-features.yml"
 
 permissions:
@@ -26,7 +33,10 @@ jobs:
       - name: Install analysis dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install . openpyxl pillow scikit-image scikit-learn scipy
+          python -m pip install . openpyxl pillow scikit-image scikit-learn scipy pytest
+      - name: Run MM-06 unit tests
+        run: |
+          python -m pytest tests/test_mm06_visual_features.py -q
       - name: Run MM-06 visual feature and encoder analysis
         run: |
           python -m memory_machine.experiments.mm06_visual_features \
