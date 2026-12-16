@@ -2,6 +2,12 @@ name: Run MM-06 Visual Stimulus and Encoder Comparison
 
 on:
   workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - "src/memory_machine/experiments/mm06_visual_features.py"
+      - "tests/test_mm06_visual_features.py"
+      - ".github/workflows/run-mm06-visual-features.yml"
   push:
     branches: [main]
     paths:
