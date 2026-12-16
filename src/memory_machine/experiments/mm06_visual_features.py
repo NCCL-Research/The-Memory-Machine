@@ -201,6 +201,81 @@ def _stimulus_group_key(current: str, image_a: str, image_b: str) -> str:
     return json.dumps(sorted((current, image_a, image_b)), separators=(",", ":"))
 
 
+def _image_disjoint_group_labels(rows: list[dict]) -> tuple[list[str], list[dict]]:
+    """Assign trials to connected image components for leakage-safe grouped CV.
+
+    Every image appearing in one trial is joined to the same component. Therefore,
+    holding out a complete component guarantees that none of its images occur in
+    the training rows. If stimulus reuse connects the whole dataset, this method
+    deliberately reports one component rather than pretending image-disjoint CV
+    is possible.
+    """
+    if not rows:
+        return [], []
+
+    parent: dict[str, str] = {}
+    rank: dict[str, int] = {}
+
+    def find(item: str) -> str:
+        parent.setdefault(item, item)
+        rank.setdefault(item, 0)
+        if parent[item] != item:
+            parent[item] = find(parent[item])
+        return parent[item]
+
+    def union(left: str, right: str) -> None:
+        root_left = find(left)
+        root_right = find(right)
+        if root_left == root_right:
+            return
+        if rank[root_left] < rank[root_right]:
+            root_left, root_right = root_right, root_left
+        parent[root_right] = root_left
+        if rank[root_left] == rank[root_right]:
+            rank[root_left] += 1
+
+    row_images = []
+    for row in rows:
+        images = tuple(
+            _basename(row.get(column, ""))
+            for column in ("current", "image_a", "image_b")
+        )
+        if any(not image for image in images):
+            raise ValueError("every trial must contain all three stimulus image names")
+        for image in images:
+            find(image)
+        union(images[0], images[1])
+        union(images[0], images[2])
+        row_images.append(images)
+
+    members: dict[str, list[str]] = defaultdict(list)
+    for image in parent:
+        members[find(image)].append(image)
+
+    ordered_components = sorted(
+        (sorted(images) for images in members.values()),
+        key=lambda images: images[0],
+    )
+    image_to_label = {}
+    component_rows = []
+    for index, images in enumerate(ordered_components):
+        label = f"image-component-{index:04d}"
+        for image in images:
+            image_to_label[image] = label
+        component_rows.append({
+            "component": label,
+            "n_unique_images": len(images),
+        })
+
+    labels = []
+    for images in row_images:
+        row_labels = {image_to_label[image] for image in images}
+        if len(row_labels) != 1:
+            raise RuntimeError("trial images were assigned to different components")
+        labels.append(row_labels.pop())
+    return labels, component_rows
+
+
 def _group_cv(
     rows: list[dict],
     feature_sets: dict[str, tuple[str, ...]],
@@ -233,11 +308,13 @@ def _group_cv(
         )
     n_splits = min(5, len(unique_groups))
     splitter = GroupKFold(n_splits=n_splits)
-    cv_label = (
-        f"{n_splits}-fold GroupKFold by participant"
-        if group_column == "participant"
-        else f"{n_splits}-fold GroupKFold by stimulus triplet"
-    )
+    group_descriptions = {
+        "participant": "participant",
+        "stimulus_group": "stimulus triplet",
+        "image_component": "connected image component (image-disjoint)",
+    }
+    group_description = group_descriptions.get(group_column, group_column)
+    cv_label = f"{n_splits}-fold GroupKFold by {group_description}"
     rng = np.random.default_rng(seed)
     output = []
     subject_metrics_by_model = {}
@@ -674,6 +751,23 @@ def run_mm06(
         n_bootstrap=n_bootstrap,
         group_column="stimulus_group",
     )
+
+    image_component_labels, image_component_rows = _image_disjoint_group_labels(
+        enriched_rows
+    )
+    for row, component_label in zip(enriched_rows, image_component_labels):
+        row["image_component"] = component_label
+    image_disjoint_cv_rows = []
+    image_disjoint_comparison_rows = []
+    if len(image_component_rows) >= 3:
+        image_disjoint_cv_rows, image_disjoint_comparison_rows = _group_cv(
+            enriched_rows,
+            feature_sets,
+            seed=base_seed + 2_999,
+            n_bootstrap=n_bootstrap,
+            group_column="image_component",
+        )
+
     cv_rows = participant_cv_rows + stimulus_cv_rows
     cv_comparison_rows = (
         participant_cv_comparison_rows + stimulus_cv_comparison_rows
@@ -776,6 +870,12 @@ def run_mm06(
         "valid_target_lure_trials": len(enriched_rows),
         "unique_stimulus_images": len(filenames),
         "unique_target_lure_triplets": len(unique_triplets),
+        "image_disjoint_component_count": len(image_component_rows),
+        "largest_image_component_images": max(
+            (item["n_unique_images"] for item in image_component_rows),
+            default=0,
+        ),
+        "image_disjoint_cv_feasible": len(image_component_rows) >= 3,
         "willshaw_threshold_fractions": ";".join(map(str, WILLSHAW_THRESHOLDS)),
         "image_files_featured": len(image_features),
         "encoder_seed_blocks": n_seed_blocks,
@@ -802,9 +902,14 @@ def run_mm06(
         "evaluation": (
             "GroupKFold evaluated separately by participant and by unordered "
             "three-image stimulus triplet; target and lure trials only. "
-            "Stimulus-triplet grouping prevents the same exact triplet from "
-            "appearing in both train and test, but does not guarantee that "
-            "individual images are unseen across folds."
+            "Stimulus-triplet grouping does not guarantee that individual images "
+            "are unseen across folds. An additional image-disjoint analysis groups "
+            "trials by connected components of the image co-occurrence graph; "
+            "each component is held out as a unit, so no image in a test component "
+            "can occur in training. This analysis is run only when at least three "
+            "independent image components exist. If stimulus reuse connects the "
+            "dataset into fewer than three components, image-disjoint CV is "
+            "reported as infeasible rather than weakened."
         ),
         "associative_stage": "two-pattern auto-associative Willshaw recall on HOG-derived sparse codes; thresholds swept, not selected on held-out data",
         "interpretation_limit": "visual and behavioral prediction; not a neural or biological validation",
@@ -818,6 +923,9 @@ def run_mm06(
         "willshaw_pair_comparisons": willshaw_pair_comparison_rows,
         "cross_validation": cv_rows,
         "cross_validation_comparisons": cv_comparison_rows,
+        "image_disjoint_diagnostics": image_component_rows,
+        "image_disjoint_cross_validation": image_disjoint_cv_rows,
+        "image_disjoint_cross_validation_comparisons": image_disjoint_comparison_rows,
         "metadata": metadata,
     }
 
@@ -893,6 +1001,21 @@ def main() -> None:
             f"delta={row['mean_paired_difference']:.6f}|"
             f"ci=[{row['ci_low']:.6f},{row['ci_high']:.6f}]|"
             f"n_pairs={row['n_paired_stimulus_pairs']}"
+        )
+    print(
+        "MM06_IMAGE_DISJOINT|"
+        f"components={result['counts'][0]['image_disjoint_component_count']}|"
+        f"largest_component_images={result['counts'][0]['largest_image_component_images']}|"
+        f"feasible={result['counts'][0]['image_disjoint_cv_feasible']}"
+    )
+    for row in result["image_disjoint_cross_validation"]:
+        print(
+            "MM06_IMAGE_DISJOINT_CV|"
+            f"model={row['model']}|"
+            f"mean_subject_auc={row['mean_subject_auc']:.6f}|"
+            f"auc_ci=[{row['subject_auc_ci_low']:.6f},{row['subject_auc_ci_high']:.6f}]|"
+            f"mean_subject_brier={row['mean_subject_brier']:.6f}|"
+            f"mean_subject_log_loss={row['mean_subject_log_loss']:.6f}"
         )
     for row in result["cross_validation_comparisons"]:
         print(
