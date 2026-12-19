@@ -1,0 +1,49 @@
+name: MM-06 Full Workbook Rerun
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "src/memory_machine/experiments/mm06_visual_features.py"
+      - "src/memory_machine/experiments/mm05_pattern_separation.py"
+      - "src/memory_machine/associative/**"
+      - "src/memory_machine/encoding/**"
+      - "tests/**"
+      - ".github/workflows/mm06-full-workbook-rerun.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  mm06:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install MM-06 and test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev,mm06]"
+      - name: Run regression suite
+        run: python -m pytest -q
+      - name: Run MM-06 on the public OSF workbook
+        run: |
+          python -m memory_machine.experiments.mm06_visual_features \
+            --cache-dir external/mm06 \
+            --output-dir artifacts/mm06 \
+            --seed-blocks 30 \
+            --bootstrap 10000
+      - name: Publish aggregate MM-06 outputs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mm06-aggregate-results
+          path: artifacts/mm06/
+          if-no-files-found: warn
+          retention-days: 14
