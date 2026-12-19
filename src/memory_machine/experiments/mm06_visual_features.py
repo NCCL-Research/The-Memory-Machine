@@ -278,8 +278,6 @@ def _image_disjoint_group_labels(rows: list[dict]) -> tuple[list[str], list[dict
 
 def _image_disjoint_fold_diagnostics(rows: list[dict]) -> list[dict]:
     """Audit each image-disjoint CV fold and fail on any image leakage."""
-    from sklearn.model_selection import GroupKFold
-
     if not rows:
         raise ValueError("rows must contain at least one trial")
     required = ("image_component", "participant", "response_new", "current", "image_a", "image_b")
@@ -290,7 +288,19 @@ def _image_disjoint_fold_diagnostics(rows: list[dict]) -> list[dict]:
     unique_groups = np.unique(groups)
     if len(unique_groups) < 3:
         raise ValueError("at least three image components are required for fold diagnostics")
-    splitter = GroupKFold(n_splits=min(5, len(unique_groups)))
+    # Match sklearn GroupKFold's deterministic, unshuffled allocation:
+    # distribute largest groups first to the currently smallest fold.
+    n_splits = min(5, len(unique_groups))
+    group_counts = {
+        group: int(np.sum(groups == group)) for group in unique_groups
+    }
+    fold_sizes = np.zeros(n_splits, dtype=np.int64)
+    group_to_fold = {}
+    for group in sorted(unique_groups, key=lambda value: -group_counts[value]):
+        fold = int(np.argmin(fold_sizes))
+        group_to_fold[group] = fold
+        fold_sizes[fold] += group_counts[group]
+    fold_ids = np.asarray([group_to_fold[group] for group in groups])
     participants = np.asarray([row["participant"] for row in rows])
     labels = np.asarray([row["response_new"] for row in rows], dtype=np.int64)
     row_images = [
@@ -299,9 +309,9 @@ def _image_disjoint_fold_diagnostics(rows: list[dict]) -> list[dict]:
     ]
 
     diagnostics = []
-    for fold_number, (train, test) in enumerate(
-        splitter.split(np.zeros(len(rows)), labels, groups), start=1
-    ):
+    for fold_number in range(n_splits):
+        test = np.flatnonzero(fold_ids == fold_number)
+        train = np.flatnonzero(fold_ids != fold_number)
         train_groups = set(groups[train])
         test_groups = set(groups[test])
         if train_groups & test_groups:
