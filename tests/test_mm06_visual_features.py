@@ -113,3 +113,64 @@ def test_image_disjoint_groups_reject_missing_image_names():
     ]
     with pytest.raises(ValueError, match="all three stimulus image names"):
         _image_disjoint_group_labels(rows)
+
+
+
+def test_image_disjoint_fold_diagnostics_report_balanced_auditable_folds():
+    from memory_machine.experiments.mm06_visual_features import (
+        _image_disjoint_fold_diagnostics,
+    )
+
+    rows = []
+    for index, prefix in enumerate(("a", "d", "g")):
+        rows.append({
+            "image_component": f"component-{index}",
+            "participant": f"participant-{index % 2}",
+            "response_new": index % 2,
+            "current": f"{prefix}.jpg",
+            "image_a": f"{prefix}1.jpg",
+            "image_b": f"{prefix}2.jpg",
+        })
+    diagnostics = _image_disjoint_fold_diagnostics(rows)
+    assert len(diagnostics) == 3
+    for fold in diagnostics:
+        assert fold["n_shared_images"] == 0
+        assert fold["n_test_images"] == 3
+        assert fold["n_train_images"] == 6
+        assert fold["n_test_trials"] == 1
+        assert fold["test_old_trials"] + fold["test_new_trials"] == 1
+
+
+def test_image_disjoint_fold_diagnostics_fail_on_image_leakage():
+    from memory_machine.experiments.mm06_visual_features import (
+        _image_disjoint_fold_diagnostics,
+    )
+
+    rows = [
+        {
+            "image_component": "component-a",
+            "participant": "participant-1",
+            "response_new": 0,
+            "current": "shared.jpg",
+            "image_a": "a1.jpg",
+            "image_b": "a2.jpg",
+        },
+        {
+            "image_component": "component-b",
+            "participant": "participant-1",
+            "response_new": 1,
+            "current": "shared.jpg",
+            "image_a": "b1.jpg",
+            "image_b": "b2.jpg",
+        },
+        {
+            "image_component": "component-c",
+            "participant": "participant-2",
+            "response_new": 0,
+            "current": "c.jpg",
+            "image_a": "c1.jpg",
+            "image_b": "c2.jpg",
+        },
+    ]
+    with pytest.raises(RuntimeError, match="leaks"):
+        _image_disjoint_fold_diagnostics(rows)
