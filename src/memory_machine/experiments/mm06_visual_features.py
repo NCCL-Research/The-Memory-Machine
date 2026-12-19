@@ -276,6 +276,65 @@ def _image_disjoint_group_labels(rows: list[dict]) -> tuple[list[str], list[dict
     return labels, component_rows
 
 
+def _image_disjoint_fold_diagnostics(rows: list[dict]) -> list[dict]:
+    """Audit each image-disjoint CV fold and fail on any image leakage."""
+    from sklearn.model_selection import GroupKFold
+
+    if not rows:
+        raise ValueError("rows must contain at least one trial")
+    required = ("image_component", "participant", "response_new", "current", "image_a", "image_b")
+    if any(any(column not in row for column in required) for row in rows):
+        raise ValueError("every row must contain image component, participant, label, and three images")
+
+    groups = np.asarray([row["image_component"] for row in rows])
+    unique_groups = np.unique(groups)
+    if len(unique_groups) < 3:
+        raise ValueError("at least three image components are required for fold diagnostics")
+    splitter = GroupKFold(n_splits=min(5, len(unique_groups)))
+    participants = np.asarray([row["participant"] for row in rows])
+    labels = np.asarray([row["response_new"] for row in rows], dtype=np.int64)
+    row_images = [
+        {_basename(row[column]) for column in ("current", "image_a", "image_b")}
+        for row in rows
+    ]
+
+    diagnostics = []
+    for fold_number, (train, test) in enumerate(
+        splitter.split(np.zeros(len(rows)), labels, groups), start=1
+    ):
+        train_groups = set(groups[train])
+        test_groups = set(groups[test])
+        if train_groups & test_groups:
+            raise RuntimeError("image-disjoint fold contains a shared component")
+        train_images = set().union(*(row_images[index] for index in train))
+        test_images = set().union(*(row_images[index] for index in test))
+        shared_images = train_images & test_images
+        if shared_images:
+            raise RuntimeError(
+                f"image-disjoint fold {fold_number} leaks {len(shared_images)} images"
+            )
+
+        train_labels = labels[train]
+        test_labels = labels[test]
+        diagnostics.append({
+            "fold": fold_number,
+            "n_train_groups": len(train_groups),
+            "n_test_groups": len(test_groups),
+            "n_train_trials": len(train),
+            "n_test_trials": len(test),
+            "n_train_participants": len(np.unique(participants[train])),
+            "n_test_participants": len(np.unique(participants[test])),
+            "n_train_images": len(train_images),
+            "n_test_images": len(test_images),
+            "n_shared_images": len(shared_images),
+            "train_old_trials": int(np.sum(train_labels == 0)),
+            "train_new_trials": int(np.sum(train_labels == 1)),
+            "test_old_trials": int(np.sum(test_labels == 0)),
+            "test_new_trials": int(np.sum(test_labels == 1)),
+        })
+    return diagnostics
+
+
 def _group_cv(
     rows: list[dict],
     feature_sets: dict[str, tuple[str, ...]],
@@ -768,6 +827,11 @@ def run_mm06(
             group_column="image_component",
         )
 
+    image_disjoint_fold_diagnostics = (
+        _image_disjoint_fold_diagnostics(enriched_rows)
+        if len(image_component_rows) >= 3 else []
+    )
+
     cv_rows = participant_cv_rows + stimulus_cv_rows
     cv_comparison_rows = (
         participant_cv_comparison_rows + stimulus_cv_comparison_rows
@@ -926,6 +990,7 @@ def run_mm06(
         "image_disjoint_diagnostics": image_component_rows,
         "image_disjoint_cross_validation": image_disjoint_cv_rows,
         "image_disjoint_cross_validation_comparisons": image_disjoint_comparison_rows,
+        "image_disjoint_fold_diagnostics": image_disjoint_fold_diagnostics,
         "metadata": metadata,
     }
 
@@ -1008,6 +1073,15 @@ def main() -> None:
         f"largest_component_images={result['counts'][0]['largest_image_component_images']}|"
         f"feasible={result['counts'][0]['image_disjoint_cv_feasible']}"
     )
+    for row in result["image_disjoint_fold_diagnostics"]:
+        print(
+            "MM06_IMAGE_DISJOINT_FOLD|"
+            f"fold={row['fold']}|train_trials={row['n_train_trials']}|"
+            f"test_trials={row['n_test_trials']}|train_images={row['n_train_images']}|"
+            f"test_images={row['n_test_images']}|shared_images={row['n_shared_images']}|"
+            f"train_old={row['train_old_trials']}|train_new={row['train_new_trials']}|"
+            f"test_old={row['test_old_trials']}|test_new={row['test_new_trials']}"
+        )
     for row in result["image_disjoint_cross_validation"]:
         print(
             "MM06_IMAGE_DISJOINT_CV|"
