@@ -8,6 +8,8 @@ from memory_machine.experiments.mm06_visual_features import (
     _validate_positive_int,
     _stimulus_group_key,
     _image_disjoint_group_labels,
+    _joint_generalization_group_labels,
+    _joint_generalization_fold_diagnostics,
 )
 
 
@@ -174,3 +176,50 @@ def test_image_disjoint_fold_diagnostics_fail_on_image_leakage():
     ]
     with pytest.raises(RuntimeError, match="leaks"):
         _image_disjoint_fold_diagnostics(rows)
+
+
+
+def test_joint_generalization_groups_link_shared_participants_and_images():
+    rows = [
+        {"participant": "p1", "image_component": "i1"},
+        {"participant": "p1", "image_component": "i2"},
+        {"participant": "p2", "image_component": "i2"},
+        {"participant": "p3", "image_component": "i3"},
+    ]
+    labels, components = _joint_generalization_group_labels(rows)
+    assert labels[0] == labels[1] == labels[2]
+    assert labels[3] != labels[0]
+    assert len(components) == 2
+    assert sorted(item["n_participants"] for item in components) == [1, 2]
+    assert sorted(item["n_image_components"] for item in components) == [1, 2]
+
+
+def test_joint_generalization_groups_are_infeasible_when_graph_is_connected():
+    rows = [
+        {"participant": "p1", "image_component": "i1"},
+        {"participant": "p2", "image_component": "i1"},
+        {"participant": "p2", "image_component": "i2"},
+        {"participant": "p3", "image_component": "i2"},
+    ]
+    labels, components = _joint_generalization_group_labels(rows)
+    assert len(set(labels)) == 1
+    assert len(components) == 1
+    assert components[0]["n_participants"] == 3
+    assert components[0]["n_image_components"] == 2
+
+
+def test_joint_generalization_fold_diagnostics_have_no_shared_entities():
+    rows = []
+    for index in range(3):
+        rows.append({
+            "joint_component": f"joint-{index}",
+            "participant": f"p{index}",
+            "image_component": f"i{index}",
+            "response_new": index % 2,
+        })
+    diagnostics = _joint_generalization_fold_diagnostics(rows)
+    assert len(diagnostics) == 3
+    for fold in diagnostics:
+        assert fold["n_shared_participants"] == 0
+        assert fold["n_shared_image_components"] == 0
+        assert fold["n_test_trials"] == 1
