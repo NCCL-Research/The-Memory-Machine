@@ -276,6 +276,122 @@ def _image_disjoint_group_labels(rows: list[dict]) -> tuple[list[str], list[dict
     return labels, component_rows
 
 
+def _joint_generalization_group_labels(rows: list[dict]) -> tuple[list[str], list[dict]]:
+    """Group trials by connected participant/image-component bipartite components."""
+    if not rows:
+        return [], []
+    required = ("participant", "image_component")
+    if any(any(not row.get(column) for column in required) for row in rows):
+        raise ValueError("every row must contain participant and image_component")
+
+    parent: dict[str, str] = {}
+    rank: dict[str, int] = {}
+
+    def find(item: str) -> str:
+        parent.setdefault(item, item)
+        rank.setdefault(item, 0)
+        if parent[item] != item:
+            parent[item] = find(parent[item])
+        return parent[item]
+
+    def union(left: str, right: str) -> None:
+        root_left, root_right = find(left), find(right)
+        if root_left == root_right:
+            return
+        if rank[root_left] < rank[root_right]:
+            root_left, root_right = root_right, root_left
+        parent[root_right] = root_left
+        if rank[root_left] == rank[root_right]:
+            rank[root_left] += 1
+
+    for row in rows:
+        union(
+            f"participant::{row['participant']}",
+            f"image::{row['image_component']}",
+        )
+
+    members: dict[str, dict[str, set[str]]] = defaultdict(
+        lambda: {"participants": set(), "image_components": set()}
+    )
+    for row in rows:
+        participant = str(row["participant"])
+        image_component = str(row["image_component"])
+        root = find(f"participant::{participant}")
+        members[root]["participants"].add(participant)
+        members[root]["image_components"].add(image_component)
+
+    ordered = sorted(
+        members.values(),
+        key=lambda item: (
+            min(item["participants"]),
+            min(item["image_components"]),
+        ),
+    )
+    labels_by_participant = {}
+    component_rows = []
+    for index, item in enumerate(ordered):
+        label = f"joint-component-{index:04d}"
+        for participant in item["participants"]:
+            labels_by_participant[participant] = label
+        component_rows.append({
+            "component": label,
+            "n_participants": len(item["participants"]),
+            "n_image_components": len(item["image_components"]),
+        })
+    return [labels_by_participant[str(row["participant"])] for row in rows], component_rows
+
+
+def _joint_generalization_fold_diagnostics(rows: list[dict]) -> list[dict]:
+    """Audit folds for zero participant and image-component overlap."""
+    if not rows:
+        raise ValueError("rows must contain at least one trial")
+    required = ("joint_component", "participant", "image_component", "response_new")
+    if any(any(column not in row for column in required) for row in rows):
+        raise ValueError("every row must contain joint component, participant, image component, and label")
+    groups = np.asarray([row["joint_component"] for row in rows])
+    unique_groups = np.unique(groups)
+    if len(unique_groups) < 3:
+        raise ValueError("at least three joint components are required for fold diagnostics")
+    n_splits = min(5, len(unique_groups))
+    group_counts = {group: int(np.sum(groups == group)) for group in unique_groups}
+    fold_sizes = np.zeros(n_splits, dtype=np.int64)
+    group_to_fold = {}
+    for group in sorted(unique_groups, key=lambda value: -group_counts[value]):
+        fold = int(np.argmin(fold_sizes))
+        group_to_fold[group] = fold
+        fold_sizes[fold] += group_counts[group]
+    fold_ids = np.asarray([group_to_fold[group] for group in groups])
+    participants = np.asarray([row["participant"] for row in rows])
+    image_components = np.asarray([row["image_component"] for row in rows])
+    labels = np.asarray([row["response_new"] for row in rows], dtype=np.int64)
+    diagnostics = []
+    for fold_number in range(n_splits):
+        test = np.flatnonzero(fold_ids == fold_number)
+        train = np.flatnonzero(fold_ids != fold_number)
+        shared_participants = set(participants[train]) & set(participants[test])
+        shared_images = set(image_components[train]) & set(image_components[test])
+        if shared_participants or shared_images:
+            raise RuntimeError("joint-generalization fold contains participant or image-component leakage")
+        diagnostics.append({
+            "fold": fold_number,
+            "n_train_joint_components": len(set(groups[train])),
+            "n_test_joint_components": len(set(groups[test])),
+            "n_train_trials": len(train),
+            "n_test_trials": len(test),
+            "n_train_participants": len(set(participants[train])),
+            "n_test_participants": len(set(participants[test])),
+            "n_train_image_components": len(set(image_components[train])),
+            "n_test_image_components": len(set(image_components[test])),
+            "n_shared_participants": len(shared_participants),
+            "n_shared_image_components": len(shared_images),
+            "train_old_trials": int(np.sum(labels[train] == 0)),
+            "train_new_trials": int(np.sum(labels[train] == 1)),
+            "test_old_trials": int(np.sum(labels[test] == 0)),
+            "test_new_trials": int(np.sum(labels[test] == 1)),
+        })
+    return diagnostics
+
+
 def _image_disjoint_fold_diagnostics(rows: list[dict]) -> list[dict]:
     """Audit each image-disjoint CV fold and fail on any image leakage."""
     if not rows:
@@ -842,6 +958,26 @@ def run_mm06(
         if len(image_component_rows) >= 3 else []
     )
 
+    joint_component_labels, joint_component_rows = (
+        _joint_generalization_group_labels(enriched_rows)
+    )
+    for row, component_label in zip(enriched_rows, joint_component_labels):
+        row["joint_component"] = component_label
+    joint_cv_rows = []
+    joint_cv_comparison_rows = []
+    joint_fold_diagnostics = []
+    if len(joint_component_rows) >= 3:
+        joint_cv_rows, joint_cv_comparison_rows = _group_cv(
+            enriched_rows,
+            feature_sets,
+            seed=base_seed + 3_999,
+            n_bootstrap=n_bootstrap,
+            group_column="joint_component",
+        )
+        joint_fold_diagnostics = _joint_generalization_fold_diagnostics(
+            enriched_rows
+        )
+
     cv_rows = participant_cv_rows + stimulus_cv_rows
     cv_comparison_rows = (
         participant_cv_comparison_rows + stimulus_cv_comparison_rows
@@ -945,6 +1081,8 @@ def run_mm06(
         "unique_stimulus_images": len(filenames),
         "unique_target_lure_triplets": len(unique_triplets),
         "image_disjoint_component_count": len(image_component_rows),
+        "joint_generalization_component_count": len(joint_component_rows),
+        "joint_generalization_cv_feasible": len(joint_component_rows) >= 3,
         "largest_image_component_images": max(
             (item["n_unique_images"] for item in image_component_rows),
             default=0,
@@ -1001,6 +1139,10 @@ def run_mm06(
         "image_disjoint_cross_validation": image_disjoint_cv_rows,
         "image_disjoint_cross_validation_comparisons": image_disjoint_comparison_rows,
         "image_disjoint_fold_diagnostics": image_disjoint_fold_diagnostics,
+        "joint_generalization_components": joint_component_rows,
+        "joint_generalization_cross_validation": joint_cv_rows,
+        "joint_generalization_cross_validation_comparisons": joint_cv_comparison_rows,
+        "joint_generalization_fold_diagnostics": joint_fold_diagnostics,
         "metadata": metadata,
     }
 
