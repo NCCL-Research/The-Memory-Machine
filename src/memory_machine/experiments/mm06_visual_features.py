@@ -276,6 +276,71 @@ def _image_disjoint_group_labels(rows: list[dict]) -> tuple[list[str], list[dict
     return labels, component_rows
 
 
+def _joint_generalization_group_labels(rows: list[dict]) -> tuple[list[str], list[dict]]:
+    """Group trials by connected participant/image-component bipartite components."""
+    if not rows:
+        return [], []
+    required = ("participant", "image_component")
+    if any(any(not row.get(column) for column in required) for row in rows):
+        raise ValueError("every row must contain participant and image_component")
+
+    parent: dict[str, str] = {}
+    rank: dict[str, int] = {}
+
+    def find(item: str) -> str:
+        parent.setdefault(item, item)
+        rank.setdefault(item, 0)
+        if parent[item] != item:
+            parent[item] = find(parent[item])
+        return parent[item]
+
+    def union(left: str, right: str) -> None:
+        root_left, root_right = find(left), find(right)
+        if root_left == root_right:
+            return
+        if rank[root_left] < rank[root_right]:
+            root_left, root_right = root_right, root_left
+        parent[root_right] = root_left
+        if rank[root_left] == rank[root_right]:
+            rank[root_left] += 1
+
+    for row in rows:
+        union(
+            f"participant::{row['participant']}",
+            f"image::{row['image_component']}",
+        )
+
+    members: dict[str, dict[str, set[str]]] = defaultdict(
+        lambda: {"participants": set(), "image_components": set()}
+    )
+    for row in rows:
+        participant = str(row["participant"])
+        image_component = str(row["image_component"])
+        root = find(f"participant::{participant}")
+        members[root]["participants"].add(participant)
+        members[root]["image_components"].add(image_component)
+
+    ordered = sorted(
+        members.values(),
+        key=lambda item: (
+            min(item["participants"]),
+            min(item["image_components"]),
+        ),
+    )
+    labels_by_participant = {}
+    component_rows = []
+    for index, item in enumerate(ordered):
+        label = f"joint-component-{index:04d}"
+        for participant in item["participants"]:
+            labels_by_participant[participant] = label
+        component_rows.append({
+            "component": label,
+            "n_participants": len(item["participants"]),
+            "n_image_components": len(item["image_components"]),
+        })
+    return [labels_by_participant[str(row["participant"])] for row in rows], component_rows
+
+
 def _image_disjoint_fold_diagnostics(rows: list[dict]) -> list[dict]:
     """Audit each image-disjoint CV fold and fail on any image leakage."""
     if not rows:
