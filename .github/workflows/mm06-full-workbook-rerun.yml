@@ -2,6 +2,9 @@ name: MM-06 Full Workbook Rerun
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - "mm06-joint-generalization"
   pull_request:
     paths:
       - "src/memory_machine/experiments/mm06_visual_features.py"
