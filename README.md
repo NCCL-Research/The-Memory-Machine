@@ -93,6 +93,10 @@ The latest analysis supports image-disjoint evaluation only. It does not establi
 
 The manuscript is a developing research document. Consult the experiment report for the latest completed MM-06 methods and results.
 
+## Contributing
+
+Contributions to code, tests, documentation, and reproducibility infrastructure are welcome. See the [contributor guide](docs/CONTRIBUTING.md) for setup instructions, research-integrity standards, and the pull-request process.
+
 ## Installation
 
 The package requires Python 3.10 or later. Install the core package and development dependencies:
