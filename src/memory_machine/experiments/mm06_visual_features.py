@@ -10,6 +10,7 @@ import argparse
 import csv
 import io
 import json
+import os
 import urllib.parse
 import urllib.request
 from collections import defaultdict
@@ -141,6 +142,15 @@ def _pair_features(
     }
 
 
+def _github_api_headers() -> dict[str, str]:
+    """Use the workflow's read-only token when available to avoid anonymous API limits."""
+    headers = {"User-Agent": "The-Memory-Machine-MM06/1.0"}
+    token = os.environ.get("GITHUB_TOKEN")
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    return headers
+
+
 def _download_image_features(
     filenames: set[str],
     cache_dir: Path,
@@ -148,7 +158,7 @@ def _download_image_features(
     request = urllib.request.Request(
         f"https://api.github.com/repos/{STIMULI_REPO}/git/trees/"
         f"{STIMULI_REVISION}?recursive=1",
-        headers={"User-Agent": "The-Memory-Machine-MM06/1.0"},
+        headers=_github_api_headers(),
     )
     with urllib.request.urlopen(request, timeout=60) as response:
         tree = json.loads(response.read().decode("utf-8"))["tree"]
