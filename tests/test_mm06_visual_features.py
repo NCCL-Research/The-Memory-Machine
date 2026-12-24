@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 
 from memory_machine.experiments.mm06_visual_features import (
+    STIMULI_REVISION,
     _cosine_similarity,
     _pearson_similarity,
     _top_k_binary,
@@ -11,6 +12,11 @@ from memory_machine.experiments.mm06_visual_features import (
     _joint_generalization_group_labels,
     _joint_generalization_fold_diagnostics,
 )
+
+
+def test_stimulus_source_is_pinned_to_an_immutable_commit():
+    assert len(STIMULI_REVISION) == 40
+    assert all(character in "0123456789abcdef" for character in STIMULI_REVISION)
 
 
 def test_visual_patch_code_has_exact_sparsity():
