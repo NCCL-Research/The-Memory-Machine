@@ -10,6 +10,8 @@ import argparse
 import csv
 import io
 import json
+import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 from statistics import NormalDist
@@ -63,6 +65,40 @@ def _load_workbook_rows(path: Path) -> tuple[list[str], list[dict]]:
     return headers, rows
 
 
+def _urlopen_with_retries(
+    request: urllib.request.Request,
+    *,
+    timeout: float,
+    max_attempts: int = 4,
+    retry_delay: float = 1.0,
+):
+    """Open a URL with bounded retries for transient network/server failures.
+
+    OSF occasionally responds with transient 5xx errors. Retrying those responses
+    avoids failing a reproducible analysis before the workbook data is available.
+    Client errors other than 429 are not retried.
+    """
+    if max_attempts < 1:
+        raise ValueError("max_attempts must be at least 1")
+    for attempt in range(max_attempts):
+        try:
+            return urllib.request.urlopen(request, timeout=timeout)
+        except urllib.error.HTTPError as error:
+            retryable = error.code in {429, 500, 502, 503, 504}
+            if not retryable or attempt == max_attempts - 1:
+                raise
+            retry_after = error.headers.get("Retry-After") if error.headers else None
+            try:
+                delay = float(retry_after) if retry_after is not None else retry_delay * (2 ** attempt)
+            except (TypeError, ValueError):
+                delay = retry_delay * (2 ** attempt)
+            time.sleep(max(0.0, delay))
+        except urllib.error.URLError:
+            if attempt == max_attempts - 1:
+                raise
+            time.sleep(max(0.0, retry_delay * (2 ** attempt)))
+
+
 def download_osf_workbooks(cache_dir: str | Path) -> dict[str, Path]:
     """Download the three behavioural spreadsheets from the public OSF project."""
     directory = Path(cache_dir)
@@ -78,7 +114,7 @@ def download_osf_workbooks(cache_dir: str | Path) -> dict[str, Path]:
             "Accept": "application/vnd.api+json",
         },
     )
-    with urllib.request.urlopen(request, timeout=60) as response:
+    with _urlopen_with_retries(request, timeout=60) as response:
         payload = json.loads(response.read().decode("utf-8"))
     wanted = set(WORKBOOK_NAMES.values())
     found: dict[str, Path] = {}
@@ -93,7 +129,7 @@ def download_osf_workbooks(cache_dir: str | Path) -> dict[str, Path]:
             download_url,
             headers={"User-Agent": "The-Memory-Machine-MM05/1.0"},
         )
-        with urllib.request.urlopen(request, timeout=120) as response:
+        with _urlopen_with_retries(request, timeout=120) as response:
             content = response.read()
         path = directory / name
         path.write_bytes(content)

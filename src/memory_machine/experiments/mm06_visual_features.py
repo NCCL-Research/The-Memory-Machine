@@ -10,6 +10,7 @@ import argparse
 import csv
 import io
 import json
+import os
 import urllib.parse
 import urllib.request
 from collections import defaultdict
@@ -29,7 +30,7 @@ from memory_machine.experiments.mm05_pattern_separation import (
 )
 
 STIMULI_REPO = "zs-nemecz/terkepesz"
-STIMULI_BRANCH = "master"
+STIMULI_REVISION = "55f470787d96e5e0f13afafd7711db954d6ddd4a"
 ENCODER_NAMES = (
     "identity",
     "gaussian_threshold",
@@ -141,14 +142,23 @@ def _pair_features(
     }
 
 
+def _github_api_headers() -> dict[str, str]:
+    """Use the workflow's read-only token when available to avoid anonymous API limits."""
+    headers = {"User-Agent": "The-Memory-Machine-MM06/1.0"}
+    token = os.environ.get("GITHUB_TOKEN")
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    return headers
+
+
 def _download_image_features(
     filenames: set[str],
     cache_dir: Path,
 ) -> dict[str, dict]:
     request = urllib.request.Request(
         f"https://api.github.com/repos/{STIMULI_REPO}/git/trees/"
-        f"{STIMULI_BRANCH}?recursive=1",
-        headers={"User-Agent": "The-Memory-Machine-MM06/1.0"},
+        f"{STIMULI_REVISION}?recursive=1",
+        headers=_github_api_headers(),
     )
     with urllib.request.urlopen(request, timeout=60) as response:
         tree = json.loads(response.read().decode("utf-8"))["tree"]
@@ -182,7 +192,7 @@ def _download_image_features(
         else:
             url = (
                 f"https://raw.githubusercontent.com/{STIMULI_REPO}/"
-                f"{STIMULI_BRANCH}/{urllib.parse.quote(relative_path, safe='/')}"
+                f"{STIMULI_REVISION}/{urllib.parse.quote(relative_path, safe='/')}"
             )
             req = urllib.request.Request(
                 url, headers={"User-Agent": "The-Memory-Machine-MM06/1.0"}
@@ -1107,6 +1117,8 @@ def run_mm06(
     }]
     metadata = [{
         "analysis": "MM-06 visual feature and MM-01 encoder comparison",
+        "stimuli_source_repository": STIMULI_REPO,
+        "stimuli_source_revision": STIMULI_REVISION,
         "visual_input": "grayscale 16x8 patch means and HOG random projection; top 16 of 128 inputs active",
         "visual_baselines": "pixel correlation, RGB histogram cosine, SSIM, HOG cosine",
         "memory_encoders": "MM-01 identity, Gaussian threshold, k-WTA, random hash applied to patch and HOG-derived sparse codes",

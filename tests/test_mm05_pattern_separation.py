@@ -91,3 +91,94 @@ def test_mm05_pairwise_dprime_ordering_reflects_new_response_rates():
     assert obj["d_target_vs_lure"] > 0
     assert obj["d_foil_vs_lure"] > 0
     assert obj["d_foil_vs_target"] > obj["d_target_vs_lure"]
+
+
+def test_osf_request_retries_transient_server_error(monkeypatch):
+    import urllib.error
+    import urllib.request
+
+    from memory_machine.experiments.mm05_pattern_separation import _urlopen_with_retries
+
+    calls = []
+    sleeps = []
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    def fake_urlopen(request, timeout):
+        calls.append((request.full_url, timeout))
+        if len(calls) == 1:
+            raise urllib.error.HTTPError(
+                request.full_url, 500, "server error", {}, None
+            )
+        return Response()
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(
+        "memory_machine.experiments.mm05_pattern_separation.time.sleep",
+        sleeps.append,
+    )
+    request = urllib.request.Request("https://osf.io/example")
+    with _urlopen_with_retries(request, timeout=30) as response:
+        assert isinstance(response, Response)
+
+    assert len(calls) == 2
+    assert sleeps == [1.0]
+
+
+def test_osf_request_stops_after_bounded_transient_failures(monkeypatch):
+    import urllib.error
+    import urllib.request
+
+    from memory_machine.experiments.mm05_pattern_separation import _urlopen_with_retries
+
+    calls = []
+    sleeps = []
+
+    def fake_urlopen(request, timeout):
+        calls.append(request.full_url)
+        raise urllib.error.HTTPError(
+            request.full_url, 500, "server error", {}, None
+        )
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(
+        "memory_machine.experiments.mm05_pattern_separation.time.sleep",
+        sleeps.append,
+    )
+    request = urllib.request.Request("https://osf.io/example")
+
+    import pytest
+    with pytest.raises(urllib.error.HTTPError):
+        _urlopen_with_retries(request, timeout=30, max_attempts=4)
+
+    assert len(calls) == 4
+    assert sleeps == [1.0, 2.0, 4.0]
+
+
+def test_osf_request_does_not_retry_non_transient_client_error(monkeypatch):
+    import urllib.error
+    import urllib.request
+
+    from memory_machine.experiments.mm05_pattern_separation import _urlopen_with_retries
+
+    calls = []
+
+    def fake_urlopen(request, timeout):
+        calls.append(request.full_url)
+        raise urllib.error.HTTPError(
+            request.full_url, 404, "not found", {}, None
+        )
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    request = urllib.request.Request("https://osf.io/example")
+
+    import pytest
+    with pytest.raises(urllib.error.HTTPError):
+        _urlopen_with_retries(request, timeout=30)
+
+    assert len(calls) == 1
