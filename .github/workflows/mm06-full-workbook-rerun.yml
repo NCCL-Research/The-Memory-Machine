@@ -36,6 +36,8 @@ jobs:
       - name: Run regression suite
         run: python -m pytest -q
       - name: Run MM-06 on the public OSF workbook
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           python -m memory_machine.experiments.mm06_visual_features \
             --cache-dir external/mm06 \
