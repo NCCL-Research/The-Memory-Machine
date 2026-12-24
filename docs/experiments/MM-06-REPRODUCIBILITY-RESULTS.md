@@ -5,6 +5,15 @@
 **Source commit:** `7915803ede4d76cd8e4ff1cd79993b35781c4b1c` for the joint-generalization rerun  
 **Artifact:** `mm06-aggregate-results` (13 aggregate CSV files in the joint-generalization rerun)
 
+## Stimulus-source provenance
+
+MM-06 now resolves stimulus images from the immutable upstream repository commit
+`55f470787d96e5e0f13afafd7711db954d6ddd4a`, rather than the moving `master`
+branch. The generated metadata records both the source repository and exact
+revision. A future source update should change this pin deliberately and be
+reported as a new stimulus-source version; existing result artifacts remain
+tied to the revision recorded when they were generated.
+
 ## Execution validation
 
 The GitHub Actions runs completed successfully. The regression-test suite, full public-workbook analysis, and aggregate-output publication all completed successfully.
