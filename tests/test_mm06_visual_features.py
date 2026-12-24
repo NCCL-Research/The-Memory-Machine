@@ -229,3 +229,22 @@ def test_joint_generalization_fold_diagnostics_have_no_shared_entities():
         assert fold["n_shared_participants"] == 0
         assert fold["n_shared_image_components"] == 0
         assert fold["n_test_trials"] == 1
+
+
+
+def test_github_api_headers_use_workflow_token_when_available(monkeypatch):
+    from memory_machine.experiments.mm06_visual_features import _github_api_headers
+
+    monkeypatch.setenv("GITHUB_TOKEN", "test-read-only-token")
+    headers = _github_api_headers()
+    assert headers["Authorization"] == "Bearer test-read-only-token"
+    assert headers["User-Agent"] == "The-Memory-Machine-MM06/1.0"
+
+
+def test_github_api_headers_remain_usable_without_token(monkeypatch):
+    from memory_machine.experiments.mm06_visual_features import _github_api_headers
+
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    headers = _github_api_headers()
+    assert "Authorization" not in headers
+    assert headers["User-Agent"] == "The-Memory-Machine-MM06/1.0"
