@@ -11,6 +11,7 @@ from memory_machine.experiments.mm06_visual_features import (
     _image_disjoint_group_labels,
     _joint_generalization_group_labels,
     _joint_generalization_fold_diagnostics,
+    _joint_graph_diagnostics,
 )
 
 
@@ -248,3 +249,68 @@ def test_github_api_headers_remain_usable_without_token(monkeypatch):
     headers = _github_api_headers()
     assert "Authorization" not in headers
     assert headers["User-Agent"] == "The-Memory-Machine-MM06/1.0"
+
+
+
+def test_joint_graph_diagnostics_deduplicate_edges_and_find_articulation_points_and_bridges():
+    rows = [
+        {"participant": "p1", "image_component": "i1"},
+        {"participant": "p1", "image_component": "i1"},
+        {"participant": "p1", "image_component": "i2"},
+        {"participant": "p2", "image_component": "i2"},
+        {"participant": "p3", "image_component": "i3"},
+    ]
+    summary, nodes, edges, components = _joint_graph_diagnostics(rows)
+
+    assert summary == [{
+        "n_participants": 3,
+        "n_image_components": 3,
+        "n_nodes": 6,
+        "n_edges": 4,
+        "n_connected_components": 2,
+        "n_articulation_points": 2,
+        "n_bridges": 4,
+        "largest_component_nodes": 4,
+        "largest_component_edges": 3,
+    }]
+    assert len(edges) == 4
+    assert sorted(item["n_nodes"] for item in components) == [2, 4]
+    assert {item["node_id"] for item in nodes if item["is_articulation_point"]} == {
+        "participant-0000", "image-component-0001"
+    }
+    assert all(item["is_bridge"] for item in edges)
+    exported = repr((summary, nodes, edges, components))
+    for raw_identifier in ("p1", "p2", "p3", "i1", "i2", "i3"):
+        assert raw_identifier not in exported
+
+
+def test_joint_graph_diagnostics_detect_cycle_without_articulation_or_bridges():
+    rows = [
+        {"participant": "p1", "image_component": "i1"},
+        {"participant": "p1", "image_component": "i2"},
+        {"participant": "p2", "image_component": "i1"},
+        {"participant": "p2", "image_component": "i2"},
+    ]
+    summary, nodes, edges, components = _joint_graph_diagnostics(rows)
+
+    assert summary[0]["n_connected_components"] == 1
+    assert summary[0]["n_articulation_points"] == 0
+    assert summary[0]["n_bridges"] == 0
+    assert not any(item["is_articulation_point"] for item in nodes)
+    assert not any(item["is_bridge"] for item in edges)
+    assert len(components) == 1
+
+
+def test_joint_graph_diagnostics_empty_input_returns_zero_summary():
+    summary, nodes, edges, components = _joint_graph_diagnostics([])
+    assert summary[0]["n_nodes"] == 0
+    assert summary[0]["n_edges"] == 0
+    assert summary[0]["n_connected_components"] == 0
+    assert nodes == []
+    assert edges == []
+    assert components == []
+
+
+def test_joint_graph_diagnostics_rejects_missing_identifiers():
+    with pytest.raises(ValueError, match="participant and image_component"):
+        _joint_graph_diagnostics([{"participant": "p1", "image_component": ""}])
