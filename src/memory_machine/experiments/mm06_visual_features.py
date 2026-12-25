@@ -1385,4 +1385,9 @@ def main() -> None:
             f"test_old={row['test_old_trials']}|test_new={row['test_new_trials']}"
         )
     for row in result["image_disjoint_cross_validation"]:
-        print(
+        print(f"MM06_IMAGE_DISJOINT_CV|{row}")
+    for row in result["joint_generalization_cross_validation"]:
+        print(f"MM06_JOINT_CV|{row}")
+    for row in result["joint_generalization_fold_diagnostics"]:
+        print(f"MM06_JOINT_FOLD|{row}")
+    print(f"MM06_JOINT_GRAPH|{result['joint_graph_summary'][0]}")
