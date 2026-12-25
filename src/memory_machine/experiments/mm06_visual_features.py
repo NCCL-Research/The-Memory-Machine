@@ -247,8 +247,7 @@ def _image_disjoint_group_labels(rows: list[dict]) -> tuple[list[str], list[dict
     row_images = []
     for row in rows:
         images = tuple(
-            _basename(row.get(column, ""))
-            for column in ("current", "image_a", "image_b")
+            _basename(row.get(column, ""))            for column in ("current", "image_a", "image_b")
         )
         if any(not image for image in images):
             raise ValueError("every trial must contain all three stimulus image names")
@@ -350,6 +349,135 @@ def _joint_generalization_group_labels(rows: list[dict]) -> tuple[list[str], lis
         })
     return [labels_by_participant[str(row["participant"])] for row in rows], component_rows
 
+
+
+def _joint_graph_diagnostics(rows: list[dict]) -> tuple[list[dict], list[dict], list[dict], list[dict]]:
+    """Summarize the participant/image-component bipartite graph without exporting identifiers."""
+    if not rows:
+        return ([{
+            "n_participants": 0, "n_image_components": 0, "n_nodes": 0,
+            "n_edges": 0, "n_connected_components": 0,
+            "n_articulation_points": 0, "n_bridges": 0,
+            "largest_component_nodes": 0, "largest_component_edges": 0,
+        }], [], [], [])
+    if any(not row.get("participant") or not row.get("image_component") for row in rows):
+        raise ValueError("every row must contain participant and image_component")
+
+    participants = sorted({str(row["participant"]) for row in rows})
+    image_components = sorted({str(row["image_component"]) for row in rows})
+    participant_ids = {value: f"participant-{i:04d}" for i, value in enumerate(participants)}
+    image_ids = {value: f"image-component-{i:04d}" for i, value in enumerate(image_components)}
+    node_types = {node_id: "participant" for node_id in participant_ids.values()}
+    node_types.update({node_id: "image_component" for node_id in image_ids.values()})
+
+    edge_pairs = {
+        (participant_ids[str(row["participant"])], image_ids[str(row["image_component"])])
+        for row in rows
+    }
+    adjacency = {node_id: set() for node_id in node_types}
+    for participant_node, image_node in edge_pairs:
+        adjacency[participant_node].add(image_node)
+        adjacency[image_node].add(participant_node)
+
+    raw_components = []
+    unseen = set(adjacency)
+    while unseen:
+        start = min(unseen)
+        stack = [start]
+        unseen.remove(start)
+        members = []
+        while stack:
+            node = stack.pop()
+            members.append(node)
+            for neighbor in sorted(adjacency[node], reverse=True):
+                if neighbor in unseen:
+                    unseen.remove(neighbor)
+                    stack.append(neighbor)
+        raw_components.append(sorted(members))
+    raw_components.sort(key=lambda members: members[0])
+    component_by_node = {}
+    component_rows = []
+    for index, members in enumerate(raw_components):
+        label = f"graph-component-{index:04d}"
+        for node in members:
+            component_by_node[node] = label
+        participant_count = sum(node_types[node] == "participant" for node in members)
+        image_count = sum(node_types[node] == "image_component" for node in members)
+        edge_count = sum(len(adjacency[node]) for node in members) // 2
+        component_rows.append({
+            "component": label,
+            "n_participants": participant_count,
+            "n_image_components": image_count,
+            "n_nodes": len(members),
+            "n_edges": edge_count,
+        })
+
+    discovery = {}
+    low = {}
+    child_counts = defaultdict(int)
+    articulation = set()
+    bridges = set()
+    clock = 0
+    roots = set()
+    for root in sorted(adjacency):
+        if root in discovery:
+            continue
+        roots.add(root)
+        clock += 1
+        discovery[root] = low[root] = clock
+        frames = [[root, None, iter(sorted(adjacency[root]))]]
+        while frames:
+            node, parent, neighbors = frames[-1]
+            try:
+                neighbor = next(neighbors)
+            except StopIteration:
+                frames.pop()
+                if parent is None:
+                    if child_counts[node] > 1:
+                        articulation.add(node)
+                else:
+                    low[parent] = min(low[parent], low[node])
+                    if parent not in roots and low[node] >= discovery[parent]:
+                        articulation.add(parent)
+                    if low[node] > discovery[parent]:
+                        bridges.add(tuple(sorted((parent, node))))
+                continue
+            if neighbor == parent:
+                continue
+            if neighbor not in discovery:
+                child_counts[node] += 1
+                clock += 1
+                discovery[neighbor] = low[neighbor] = clock
+                frames.append([neighbor, node, iter(sorted(adjacency[neighbor]))])
+            else:
+                low[node] = min(low[node], discovery[neighbor])
+
+    node_rows = [{
+        "node_id": node,
+        "node_type": node_types[node],
+        "degree": len(adjacency[node]),
+        "component": component_by_node[node],
+        "is_articulation_point": node in articulation,
+    } for node in sorted(adjacency)]
+    edge_rows = [{
+        "participant_node": participant_node,
+        "image_component_node": image_node,
+        "component": component_by_node[participant_node],
+        "is_bridge": tuple(sorted((participant_node, image_node))) in bridges,
+    } for participant_node, image_node in sorted(edge_pairs)]
+    largest = max(component_rows, key=lambda item: item["n_nodes"], default=None)
+    summary_rows = [{
+        "n_participants": len(participants),
+        "n_image_components": len(image_components),
+        "n_nodes": len(node_types),
+        "n_edges": len(edge_pairs),
+        "n_connected_components": len(raw_components),
+        "n_articulation_points": len(articulation),
+        "n_bridges": len(bridges),
+        "largest_component_nodes": largest["n_nodes"] if largest else 0,
+        "largest_component_edges": largest["n_edges"] if largest else 0,
+    }]
+    return summary_rows, node_rows, edge_rows, component_rows
 
 def _joint_generalization_fold_diagnostics(rows: list[dict]) -> list[dict]:
     """Audit folds for zero participant and image-component overlap."""
@@ -497,8 +625,7 @@ def _group_cv(
     unique_participants = np.unique(participants)
     y = np.asarray([row["response_new"] for row in rows], dtype=np.int64)
     unique_groups = np.unique(groups)
-    if len(unique_groups) < 3:
-        raise ValueError(
+    if len(unique_groups) < 3:        raise ValueError(
             f"at least three unique {group_column} groups are required for grouped CV"
         )
     n_splits = min(5, len(unique_groups))
@@ -747,8 +874,7 @@ def run_mm06(
                     cue = representations[current_name]
                     threshold = max(
                         1, int(np.ceil(threshold_fraction * int(cue.sum())))
-                    )
-                    recalled = memory.recall(cue, threshold=threshold)
+                    )                    recalled = memory.recall(cue, threshold=threshold)
                     distance_a = float(np.mean(recalled != stored[0]))
                     distance_b = float(np.mean(recalled != stored[1]))
 
@@ -973,6 +1099,12 @@ def run_mm06(
     )
     for row, component_label in zip(enriched_rows, joint_component_labels):
         row["joint_component"] = component_label
+    (
+        joint_graph_summary,
+        joint_graph_nodes,
+        joint_graph_edges,
+        joint_graph_components,
+    ) = _joint_graph_diagnostics(enriched_rows)
     joint_cv_rows = []
     joint_cv_comparison_rows = []
     joint_fold_diagnostics = []
@@ -997,8 +1129,7 @@ def run_mm06(
     for row in trial_rows:
         key = (row["current"], row["image_a"], row["image_b"])
         triplet_stim_types.setdefault(key, set()).add(row["stim_type"])
-    willshaw_reconstruction_rows = []
-    for stim_type in ("TARGET", "LURE"):
+    willshaw_reconstruction_rows = []    for stim_type in ("TARGET", "LURE"):
         selected_triplets = [
             triplet for triplet in unique_triplets
             if triplet_stim_types.get(triplet) == {stim_type}
@@ -1155,6 +1286,10 @@ def run_mm06(
         "joint_generalization_cross_validation": joint_cv_rows,
         "joint_generalization_cross_validation_comparisons": joint_cv_comparison_rows,
         "joint_generalization_fold_diagnostics": joint_fold_diagnostics,
+        "joint_graph_summary": joint_graph_summary,
+        "joint_graph_nodes": joint_graph_nodes,
+        "joint_graph_edges": joint_graph_edges,
+        "joint_graph_components": joint_graph_components,
         "metadata": metadata,
     }
 
@@ -1248,23 +1383,3 @@ def main() -> None:
         )
     for row in result["image_disjoint_cross_validation"]:
         print(
-            "MM06_IMAGE_DISJOINT_CV|"
-            f"model={row['model']}|"
-            f"mean_subject_auc={row['mean_subject_auc']:.6f}|"
-            f"auc_ci=[{row['subject_auc_ci_low']:.6f},{row['subject_auc_ci_high']:.6f}]|"
-            f"mean_subject_brier={row['mean_subject_brier']:.6f}|"
-            f"mean_subject_log_loss={row['mean_subject_log_loss']:.6f}"
-        )
-    for row in result["cross_validation_comparisons"]:
-        print(
-            "MM06_CV_COMPARE|"
-            f"reference={row['reference_model']}|comparator={row['comparator_model']}|"
-            f"metric={row['metric']}|"
-            f"delta={row['delta_reference_minus_comparator']:.6f}|"
-            f"ci=[{row['ci_low']:.6f},{row['ci_high']:.6f}]|"
-            f"n={row['n_paired_participants']}"
-        )
-
-
-if __name__ == "__main__":
-    main()
