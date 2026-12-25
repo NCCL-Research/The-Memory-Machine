@@ -874,7 +874,8 @@ def run_mm06(
                     cue = representations[current_name]
                     threshold = max(
                         1, int(np.ceil(threshold_fraction * int(cue.sum())))
-                    )                    recalled = memory.recall(cue, threshold=threshold)
+                    )
+                    recalled = memory.recall(cue, threshold=threshold)
                     distance_a = float(np.mean(recalled != stored[0]))
                     distance_b = float(np.mean(recalled != stored[1]))
 
