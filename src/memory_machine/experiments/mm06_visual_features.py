@@ -1391,3 +1391,6 @@ def main() -> None:
     for row in result["joint_generalization_fold_diagnostics"]:
         print(f"MM06_JOINT_FOLD|{row}")
     print(f"MM06_JOINT_GRAPH|{result['joint_graph_summary'][0]}")
+
+if __name__ == "__main__":
+    main()
