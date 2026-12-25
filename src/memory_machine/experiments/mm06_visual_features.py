@@ -247,7 +247,8 @@ def _image_disjoint_group_labels(rows: list[dict]) -> tuple[list[str], list[dict
     row_images = []
     for row in rows:
         images = tuple(
-            _basename(row.get(column, ""))            for column in ("current", "image_a", "image_b")
+            _basename(row.get(column, ""))
+            for column in ("current", "image_a", "image_b")
         )
         if any(not image for image in images):
             raise ValueError("every trial must contain all three stimulus image names")
@@ -1130,7 +1131,8 @@ def run_mm06(
     for row in trial_rows:
         key = (row["current"], row["image_a"], row["image_b"])
         triplet_stim_types.setdefault(key, set()).add(row["stim_type"])
-    willshaw_reconstruction_rows = []    for stim_type in ("TARGET", "LURE"):
+    willshaw_reconstruction_rows = []
+    for stim_type in ("TARGET", "LURE"):
         selected_triplets = [
             triplet for triplet in unique_triplets
             if triplet_stim_types.get(triplet) == {stim_type}
