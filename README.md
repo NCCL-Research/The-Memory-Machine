@@ -89,6 +89,7 @@ The latest analysis supports image-disjoint evaluation only. It does not establi
 ## Manuscript and experiment reports
 
 - [Preliminary framework manuscript](manuscript/manuscript.md)
+- [MM-01 smoke-run reproducibility note](docs/experiments/MM-01-SMOKE-REPRODUCIBILITY.md)
 - [MM-06 reproducibility and image-disjoint results](docs/experiments/MM-06-REPRODUCIBILITY-RESULTS.md)
 
 The manuscript is a developing research document. Consult the experiment report for the latest completed MM-06 methods and results.
