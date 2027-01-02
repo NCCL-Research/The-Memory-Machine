@@ -13,7 +13,6 @@ on:
       - "src/memory_machine/encoding/**"
       - "tests/test_mm05_pattern_separation.py"
       - "tests/test_mm06_visual_features.py"
-      - ".github/workflows/mm06-full-workbook-rerun.yml"
 
 permissions:
   contents: read
