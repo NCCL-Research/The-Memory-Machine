@@ -11,7 +11,8 @@ on:
       - "src/memory_machine/experiments/mm05_pattern_separation.py"
       - "src/memory_machine/associative/**"
       - "src/memory_machine/encoding/**"
-      - "tests/**"
+      - "tests/test_mm05_pattern_separation.py"
+      - "tests/test_mm06_visual_features.py"
       - ".github/workflows/mm06-full-workbook-rerun.yml"
 
 permissions:
